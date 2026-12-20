@@ -57,8 +57,8 @@ DEEP_DELAY = float(os.environ.get("AKTIENTOOL_TIEFE_PAUSE", 1.5))
 TTL_DEEP = int(os.environ.get("AKTIENTOOL_TTL_TIEFE", 7 * 24 * 3600))
 
 # Vorberechnete Daten (nur serverlos): Basis-URL des Branches „data“. Standard ist das GitHub-Repo, aus dem Vercel
-# gebaut hat (VERCEL_GIT_REPO_OWNER/SLUG), sonst SecondLifeGuerilla/aktientool.
+# gebaut hat (VERCEL_GIT_REPO_OWNER/SLUG), sonst fuzzl/aktientool.
 _REPO = (f"{os.environ['VERCEL_GIT_REPO_OWNER']}/{os.environ['VERCEL_GIT_REPO_SLUG']}"
-         if os.environ.get("VERCEL_GIT_REPO_OWNER") and os.environ.get("VERCEL_GIT_REPO_SLUG") else "SecondLifeGuerilla/aktientool")
+         if os.environ.get("VERCEL_GIT_REPO_OWNER") and os.environ.get("VERCEL_GIT_REPO_SLUG") else "fuzzl/aktientool")
 DATA_URL = os.environ.get("AKTIENTOOL_DATA_URL", f"https://raw.githubusercontent.com/{_REPO}/data").rstrip("/")
 DATA_CHECK_EVERY = int(os.environ.get("AKTIENTOOL_DATA_PRUEFEN", 10 * 60))  # so oft nach neuen Daten sehen
