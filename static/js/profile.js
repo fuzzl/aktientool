@@ -1022,7 +1022,7 @@ function basisText(v, p) {
     return `Weder Gewinn noch Cashflow waren in den letzten Jahren überwiegend positiv. Ersatzweise wird über den Umsatz bewertet
       (${term("kuv", "KUV")}). Für Firmen mit Verlusten ist das nur ein grober Maßstab: Er setzt voraus, dass aus dem Umsatz später Gewinn wird.`;
   }
-  return `Die Kennzahl mit der höchsten Stabilität ist bei ${esc(p.name)} ${METRIC_NOMINATIVE[v.metric_key]}, der nachfolgend für die Bewertung verwendet wird.`;
+  return `Die Kennzahl mit der höchsten Stabilität ist bei ${esc(p.name)} ${METRIC_NOMINATIVE[v.metric_key]}, der deshalb für den fairen Wert am meisten zählt.`;
 }
 
 // Verläufe aller verfügbaren Multiples; ältere Daten ohne `multiples` liefern nur die Bewertungsgrundlage
@@ -1054,7 +1054,7 @@ function valuation(p) {
   return `
   <section class="section" id="sec-valuation">
     <h2>Ist die ${esc(p.name)} Aktie günstig bewertet?</h2>
-    <p class="lead">Bewertet wird nur mit der zuverlässigsten Kennzahl. Deshalb wird zuerst die Stabilität von Gewinn und Cashflow verglichen.</p>
+    <p class="lead">Je stabiler eine Kennzahl, desto mehr zählt sie für den fairen Wert. Deshalb wird zuerst die Stabilität von Gewinn und Cashflow verglichen.</p>
     <div class="grid tiles">${tiles}</div>
     <p style="margin-top:14px;max-width:900px">${basisText(v, p)}
       Das daraus berechnete ${term(MULTIPLE_TERMS[v.multiple_label], v.multiple_label)} liegt bei ${F.num(v.current_multiple, 2)}
@@ -1318,6 +1318,13 @@ function cautiousText(v, period) {
     Je weiter beide Werte auseinanderliegen, desto mehr hängt die Rendite davon ab, dass die Aktie wieder so bewertet wird wie früher.`;
 }
 
+// Einzelwerte hinter dem gemischten fairen Wert: Ø-Multiple × Kennzahl, Gewicht nach Stabilität
+function mixText(per, ccy) {
+  const parts = per.parts.map((x) => `${esc(x.label)}: ⌀ ${x.multiple_label} ${F.num(x.avg_multiple, 1)} × ${F.money(x.current_value, ccy)} = <b>${F.money(x.fair_value, ccy)}</b> (Gewicht ${F.pct(x.weight, 0)})`);
+  return `Der faire Wert mischt ${per.parts.length} Kennzahlen, gewichtet nach ihrer Stabilität: ${parts.join("; ")}. Zusammen ergibt das
+    ${F.money(per.fair_value, ccy)}. ${per.wide ? "<b>Die Kennzahlen liegen weit auseinander</b>, der faire Wert ist deshalb ungenau." : "Die Kennzahlen stimmen gut überein."}`;
+}
+
 function fairValueSection(root, p, state, onPeriod) {
   const v = p.valuation;
   const a = p.analysts;
@@ -1330,8 +1337,11 @@ function fairValueSection(root, p, state, onPeriod) {
 
   const paintTiles = () => {
     const per = v.periods[state.period];
+    const mixed = per.parts?.length > 1;
     root.querySelector("#fv-tiles").innerHTML = [
-      tile(term("fairer_wert", "Fairer Wert"), F.money(per.fair_value, ccy), `${term("harmonisches_mittel", "⌀")} ${v.multiple_label} ${F.num(per.avg_multiple, 2)} × ${F.money(v.current_value, ccy)}`),
+      tile(term("fairer_wert", "Fairer Wert"), F.money(per.fair_value, ccy), mixed
+        ? `Spanne ${F.money(per.fair_low, ccy)} – ${F.money(per.fair_high, ccy)}${per.wide ? " · Kennzahlen uneinig" : ""}`
+        : `${term("harmonisches_mittel", "⌀")} ${v.multiple_label} ${F.num(per.avg_multiple, 2)} × ${F.money(v.current_value, ccy)}`),
       tile("Kurs vs. fairer Wert", F.signedPct(per.deviation, 1), badge(per.rating)),
       isBasic() ? "" : tile(term("kursziel", "Analysten-Kursziel"), F.money(a.target_mean, ccy),
         F.isNum(a.target_mean) ? `${F.signedPct(a.upside, 1)} · ${F.int(a.count)} Analysten` : "keine Schätzungen"),
@@ -1345,12 +1355,12 @@ function fairValueSection(root, p, state, onPeriod) {
     const dipNow = v.dip_now ? ` <b>Achtung:</b> Die Kennzahl ist gerade selbst eingebrochen; der faire Wert ist deshalb zu niedrig und nicht als Kaufsignal oder Warnung zu lesen.`
       : v.short_history ? ` <b>Achtung:</b> Bei so kurzer Historie ist der faire Wert nur ein grober Anhaltspunkt, kein Kaufsignal und keine Warnung.` : "";
     root.querySelector("#fv-text").innerHTML = `Die Berechnung des fairen Werts erfolgt über den Bewertungszeitraum von ${state.period} Jahren.${covered}${skipped}
-      Das durchschnittliche ${v.multiple_label} liegt in diesem Fall bei ${F.num(per.avg_multiple, 2)}.
+      ${mixed ? mixText(per, ccy) : `Das durchschnittliche ${v.multiple_label} liegt in diesem Fall bei ${F.num(per.avg_multiple, 2)}.
       Multipliziert mit dem Wert des ${metricName} je Aktie von ${F.money(v.current_value, ccy)} (letzte 12 Monate) ergibt sich ein fairer Wert von
-      ${F.money(per.fair_value, ccy)}. Der aktuelle Kurs von ${F.money(p.facts.price, ccy)} liegt ${F.pct(Math.abs(per.deviation), 1)}
+      ${F.money(per.fair_value, ccy)}.`} Der aktuelle Kurs von ${F.money(p.facts.price, ccy)} liegt ${F.pct(Math.abs(per.deviation), 1)}
       ${per.deviation >= 0 ? "über" : "unter"} diesem fairen Wert, was ${RATING_NOUN[per.rating.label]} entspricht.${dipNow}
       ${F.isNum(v.expected?.by_period?.[state.period]) ? `Wächst die Kennzahl ${v.expected.years} Jahre lang um ${F.pct(v.expected.growth, 1)} pro Jahr und
-        kehrt das ${v.multiple_label} zu seinem Durchschnitt zurück, ergibt sich einschließlich Dividende eine
+        kehrt ${mixed ? "der Kurs zum fairen Wert" : `das ${v.multiple_label} zu seinem Durchschnitt`} zurück, ergibt sich einschließlich Dividende eine
         ${term("erwartete_rendite", "erwartete Rendite")} von ${F.signedPct(v.expected.by_period[state.period], 1)} pro Jahr.${cautiousText(v, state.period)}` : ""}`;
     const parts = [];
     const lastFc = v.forecasts[v.forecasts.length - 1];
@@ -1358,8 +1368,8 @@ function fairValueSection(root, p, state, onPeriod) {
       const spread = v.forecast_spread;
       const level = spread < 0.1 ? "einer geringen" : spread < 0.25 ? "einer moderaten" : "einer hohen";
       parts.push(`Analystenschätzungen sind unsicher; je stärker sie voneinander abweichen, desto größer die Unsicherheit.
-        Die Spanne für den prognostizierten fairen Wert zum ${F.date(lastFc.date)} liegt zwischen ${F.money(per.avg_multiple * lastFc.low, ccy)}
-        und ${F.money(per.avg_multiple * lastFc.high, ccy)}, was ${level} Unsicherheit entspricht.`);
+        Die Spanne für den prognostizierten fairen Wert zum ${F.date(lastFc.date)} liegt zwischen ${F.money((per.fair_multiple ?? per.avg_multiple) * lastFc.low, ccy)}
+        und ${F.money((per.fair_multiple ?? per.avg_multiple) * lastFc.high, ccy)}, was ${level} Unsicherheit entspricht.`);
     }
     if (F.isNum(a.target_mean)) {
       parts.push(`Für die Aktie prognostizieren ${F.int(a.count)} Analysten auf die nächsten 12 Monate ein Kursziel von ${F.money(a.target_mean, ccy)},
@@ -1372,7 +1382,7 @@ function fairValueSection(root, p, state, onPeriod) {
 
   const build = (t) => {
     const per = v.periods[state.period];
-    const k = per.avg_multiple;
+    const k = per.fair_multiple ?? per.avg_multiple;
     const metricStart = metric.length ? metric[0][0] : today;
     const start = Math.max(metricStart, today - (Number(state.period) + 2) * YEAR);
     const targetT = today + 365 * DAY;

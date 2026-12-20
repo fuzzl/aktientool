@@ -27,9 +27,10 @@ ERROR_RETRY = 24 * 3600  # fehlgeschlagene Aktien erst nach einem Tag erneut ver
 # 2: keine Gewinnstabilität bei überwiegenden Verlusten.
 # 3: SEC-Daten im täglichen Workflow (vorher lehnte die SEC dessen Kennung ab, alle US-Aktien hatten nur 3 bis 4 Jahre
 #    von Yahoo), dazu vorsichtige Rendite, Warnzeichen, Ø-Kapitalrendite und Monatskurse für den Rückblick.
+# 4: fairer Wert als Mischung aller tauglichen Kennzahlen (valuation.blend).
 # Einträge einer älteren Version werden beim nächsten Durchgang erneuert statt erst nach einer Woche; bis dahin
 # bleiben ihre Werte in der Weltauswahl sichtbar.
-VERSION = 3
+VERSION = 4
 
 _lock = threading.Lock()
 _state = {"running": False, "paused": False, "done": 0, "total": 0, "fresh": 0, "current": None, "errors": 0,

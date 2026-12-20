@@ -412,7 +412,7 @@ const LESSONS = [
     title: "Preis prüfen: Ist die Aktie ihr Geld wert?",
     summary: "Fairer Wert, erwartete Rendite und Reverse-DCF: Auch die beste Firma ist ein schlechtes Investment, wenn Sie zu viel bezahlen.",
     learn: ["womit das Tool bewertet", "fairer Wert und erwartete Rendite lesen", "Dividende prüfen, These notieren"],
-    recap: ["Bewertet wird mit der stabilsten Kennzahl, gemessen an der eigenen Geschichte", "Kurs höchstens 10 % über dem fairen Wert",
+    recap: ["Bewertet wird mit allen tauglichen Kennzahlen, die stabilste zählt am meisten, gemessen an der eigenen Geschichte", "Kurs höchstens 10 % über dem fairen Wert",
       "erwartete Rendite ab 8 % pro Jahr, sonst ist ein ETF einfacher", "Investment-These mit Verkaufsgrund aufschreiben"],
     steps: [
       {

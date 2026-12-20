@@ -57,8 +57,8 @@ export const TERMS = {
   },
   fairer_wert: {
     group: "Bewertung", term: "Fairer Wert", wiki: "Innerer Wert",
-    short: "Durchschnittliches historisches KGV (bzw. KCV) × aktueller Gewinn (bzw. Cashflow) je Aktie.",
-    long: "Liegt der Kurs unter dem fairen Wert, ist die Aktie gemessen an ihrer eigenen Vergangenheit günstig. Der Durchschnitt wird über 3, 5 oder 10 Jahre gebildet; Phasen mit eingebrochenem Gewinn zählen nicht mit. Die Methode setzt voraus, dass die Firma künftig ähnlich bewertet wird wie bisher; bei Umbrüchen im Geschäft trifft das nicht zu.",
+    short: "Durchschnittliches historisches KGV (bzw. KCV) × aktueller Gewinn (bzw. Cashflow) je Aktie, gemischt aus allen tauglichen Kennzahlen.",
+    long: "Liegt der Kurs unter dem fairen Wert, ist die Aktie gemessen an ihrer eigenen Vergangenheit günstig. Der Durchschnitt wird über 3, 5 oder 10 Jahre gebildet; Phasen mit eingebrochenem Gewinn zählen nicht mit. Taugen mehrere Kennzahlen (Gewinn, bereinigter Gewinn, Cashflow), werden ihre fairen Werte nach Stabilität gewichtet gemischt; die Spanne zeigt den kleinsten und größten Einzelwert. Je weiter sie ist, desto ungenauer ist der faire Wert. Die Methode setzt voraus, dass die Firma künftig ähnlich bewertet wird wie bisher; bei Umbrüchen im Geschäft trifft das nicht zu.",
   },
   gewinndelle: {
     group: "Bewertung", term: "Eingebrochene Kennzahl (nicht im Durchschnitt)", wiki: "Kurs-Gewinn-Verhältnis",

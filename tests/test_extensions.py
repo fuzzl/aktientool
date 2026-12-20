@@ -187,6 +187,34 @@ class TestValuationVariants:
         issue = {s["key"]: s["issue"] for s in result["stabilities"]}["rev_ps"]
         assert issue.startswith("nur Ersatz")
 
+    def test_fair_value_blends_all_usable_metrics(self):
+        # Gewinn: KGV 20 -> fair 80; Cashflow zuletzt verdoppelt gegenüber dem Kurs: KCV-Schnitt ergibt einen anderen Wert
+        close = price_series(fn=lambda t: 80.0)
+        annual = rows("eps", [4.0] * 12)
+        for r in annual:
+            r["ocf_ps"] = 8.0
+        result = valuation.build(close, 80.0, annual, {"eps": 4.0, "ocf_ps": 10.0}, {})
+        ten = result["periods"]["10"]
+        fair = {x["key"]: x["fair_value"] for x in ten["parts"]}
+        assert set(fair) == {"eps", "ocf_ps"} and fair["eps"] < ten["fair_value"] < fair["ocf_ps"]
+        assert sum(x["weight"] for x in ten["parts"]) == pytest.approx(1)
+        assert (ten["fair_low"], ten["fair_high"]) == (fair["eps"], fair["ocf_ps"]) and ten["wide"] is False
+        assert ten["fair_multiple"] * result["current_value"] == pytest.approx(ten["fair_value"])
+        assert ten["deviation"] == pytest.approx(80.0 / ten["fair_value"] - 1)
+
+    def test_single_metric_is_not_blended(self):
+        close = price_series(fn=lambda t: 80.0)
+        ten = valuation.build(close, 80.0, rows("eps", [4.0] * 12), {"eps": 4.0}, {})["periods"]["10"]
+        assert len(ten["parts"]) == 1 and ten["fair_multiple"] == pytest.approx(ten["avg_multiple"])
+
+    def test_metric_in_a_dip_is_left_out_of_the_blend(self):
+        close = price_series(fn=lambda t: 80.0)
+        annual = rows("eps", [4.0] * 12)
+        for r in annual:
+            r["ocf_ps"] = 8.0
+        ten = valuation.build(close, 80.0, annual, {"eps": 4.0, "ocf_ps": 2.0}, {})["periods"]["10"]
+        assert [x["key"] for x in ten["parts"]] == ["eps"]
+
     def test_expected_return_at_fair_value_equals_growth_plus_dividend(self):
         close = price_series(fn=lambda t: 80.0)
         result = valuation.build(close, 80.0, rows("eps", [4.0] * 12), {"eps": 4.0},

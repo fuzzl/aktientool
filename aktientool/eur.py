@@ -97,7 +97,9 @@ def profile(p: dict) -> dict:
     v = p.get("valuation") or {}
     _scale(v, ("current_value",), rate)
     for per in (v.get("periods") or {}).values():
-        _scale(per, ("fair_value",), rate)
+        _scale(per, ("fair_value", "fair_low", "fair_high"), rate)
+        for part in (per or {}).get("parts") or []:
+            _scale(part, ("fair_value", "current_value"), rate)
     if v.get("metric_series") and not to.is_euro:
         # im Diagramm neben dem Kurs: zum selben Tageskurs, damit Kurs und fairer Wert vergleichbar bleiben
         day_rates = to.at([d for d, _ in v["metric_series"]])

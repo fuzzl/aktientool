@@ -8,7 +8,8 @@
    Sonst gibt es keinen fairen Wert (z. B. bei Firmen, die gerade erst die Gewinnschwelle erreichen).
 3. Für jeden Handelstag wird das Multiple berechnet: Kurs / Kennzahl. Die Kennzahl wird zwischen den
    Geschäftsjahresenden linear interpoliert, der jüngste Punkt sind die letzten 12 Monate (TTM).
-4. Fairer Wert = durchschnittliches Multiple der letzten 3/5/10 Jahre × aktuelle Kennzahl. Der Durchschnitt ist
+4. Fairer Wert je Kennzahl = durchschnittliches Multiple der letzten 3/5/10 Jahre × aktuelle Kennzahl. Der
+   faire Wert der Aktie mischt alle tauglichen Kennzahlen (siehe 10.). Der Durchschnitt ist
    das harmonische Mittel (= Kehrwert der durchschnittlichen Gewinnrendite). Tage mit vorübergehend eingebrochener
    Kennzahl (unter 60 % ihres Höchststands im Umkreis von ±1 Jahr, also Verlust- und Erholungsjahre) zählen nicht
    mit: Dort ist das KGV künstlich hoch (adidas 2023: 180) und würde den fairen Wert aufblähen.
@@ -23,9 +24,16 @@
 8. Ersatz Umsatz: Taugen weder Gewinn noch Cashflow (Wachstumsfirmen mit Verlusten), wird über das KUV bewertet.
 9. Erwartete Rendite: fairer Wert in 5 Jahren (Ø-Multiple × Kennzahl, fortgeschrieben mit dem erwarteten Wachstum)
    gegenüber dem Kurs, als Rendite pro Jahr plus Dividendenrendite.
+10. Mischung: Eine einzelne Kennzahl kann täuschen (Sondereffekt im Gewinn, Zahlungsverschiebung im Cashflow). Deshalb
+   ist der faire Wert das geometrische Mittel der fairen Werte aller tauglichen Kennzahlen aus 1., gewichtet mit ihrer
+   Stabilität (mindestens MIN_WEIGHT). Bei Zyklikern (7.) zählt der normalisierte Gewinn zur Hälfte, beim Ersatz
+   Umsatz (8.) bleibt es bei einer Kennzahl. Der kleinste und der größte Einzelwert bilden die Spanne; liegen sie
+   weit auseinander (WIDE_SPREAD), widersprechen sich die Kennzahlen und der faire Wert ist entsprechend ungenau.
 """
 
 from __future__ import annotations
+
+import math
 
 import pandas as pd
 
@@ -48,6 +56,9 @@ SWITCH_LABELS = {"eps": "KGV", "eps_adj": "KGV bereinigt", "ocf_ps": "KCV", "eps
 EXPECTED_YEARS = 5  # Horizont der erwarteten Rendite
 GROWTH_RANGE = (-0.10, 0.15)  # erwartetes Wachstum für die Rendite-Rechnung, gekappt (über 5 Jahre selten haltbar)
 PERIODS = (3, 5, 10)
+MIN_WEIGHT = 0.1  # Mindestgewicht einer tauglichen Kennzahl in der Mischung (Stabilität nahe 0 oder negativ)
+NORM_WEIGHT = 0.5  # Anteil des normalisierten Gewinns bei Zyklikern, der Rest verteilt sich auf die übrigen Kennzahlen
+WIDE_SPREAD = 1.5  # größter ÷ kleinster Einzelwert, ab dem sich die Kennzahlen deutlich widersprechen
 RECENT_YEARS = 5  # betrachtete letzte Geschäftsjahre
 MIN_POSITIVE_SHARE = 0.75  # davon mindestens positiv (bei 5 und 4 Jahren: höchstens ein negatives)
 MIN_AVG_DAYS = 500  # ≈ 2 Jahre verwertbare Handelstage für ein Durchschnitts-Multiple
@@ -239,6 +250,31 @@ def _periods(multiple: pd.Series, dip: pd.Series, current: float, price: float) 
     return periods
 
 
+def blend(periods: dict, best: dict, others: list[tuple[dict, dict]], price: float) -> None:
+    """Mischt in `periods` (Ergebnis der Hauptkennzahl `best`) die fairen Werte der übrigen tauglichen Kennzahlen
+    `others` ([(Kennzahl, Zeiträume)]) ein. `avg_multiple` bleibt der Durchschnitt der Hauptkennzahl; `fair_multiple`
+    ist das Multiple, das dem gemischten fairen Wert entspricht. `parts` nennt die Einzelwerte mit Gewicht."""
+    def weight(c):
+        return max(MIN_WEIGHT, c["stability"] or 0.0)
+
+    for key, per in periods.items():
+        if not per:
+            continue
+        used = [(best, per)] + [(c, p[key]) for c, p in others if p.get(key)]
+        weights = [weight(c) for c, _ in used]
+        if best["key"] == NORMALIZED[0] and len(used) > 1:
+            weights[0] = sum(weights[1:]) * NORM_WEIGHT / (1 - NORM_WEIGHT)
+        total = sum(weights)
+        parts = [{"key": c["key"], "label": c["label"], "multiple_label": c["multiple_label"],
+                  "avg_multiple": p["avg_multiple"], "current_value": c["current"], "fair_value": p["fair_value"],
+                  "weight": w / total} for (c, p), w in zip(used, weights)]
+        fair = math.exp(sum(x["weight"] * math.log(x["fair_value"]) for x in parts))
+        low, high = min(x["fair_value"] for x in parts), max(x["fair_value"] for x in parts)
+        dev = price / fair - 1
+        per.update(fair_value=fair, fair_multiple=fair / best["current"], deviation=dev, rating=rating(dev),
+                   parts=parts, fair_low=low, fair_high=high, wide=high / low > WIDE_SPREAD)
+
+
 NO_BASIS = ("Keine verlässliche Bewertung möglich: Für einen fairen Wert muss der Gewinn oder der operative Cashflow "
             "in den letzten 12 Monaten und im letzten Geschäftsjahr positiv sein, in den letzten 5 Geschäftsjahren "
             "höchstens einmal negativ gewesen sein und mindestens 2 Jahre verwertbare Kursdaten haben (ohne Phasen, in "
@@ -282,13 +318,13 @@ def expected_growth(best: dict, estimates: dict, short_history: bool) -> dict:
 
 
 def expected_returns(periods: dict, current: float, price: float, growth: float | None, div_yield: float) -> dict:
-    """Rendite pro Jahr, wenn die Kennzahl mit `growth` wächst und das Multiple zum Durchschnitt zurückkehrt."""
+    """Rendite pro Jahr, wenn die Kennzahl mit `growth` wächst und der Kurs zum fairen Wert zurückkehrt."""
     out = {}
     if growth is None or not price:
         return out
     for key, per in periods.items():
         if per:
-            future = per["avg_multiple"] * current * (1 + growth) ** EXPECTED_YEARS
+            future = per.get("fair_multiple", per["avg_multiple"]) * current * (1 + growth) ** EXPECTED_YEARS
             out[key] = (future / price) ** (1 / EXPECTED_YEARS) - 1 + (div_yield or 0)
     return out
 
@@ -378,6 +414,18 @@ def build(close: pd.Series, price: float, annual: list[dict], ttm: dict, estimat
             issues[revenue["key"]] = issues[revenue["key"]] or "nur Ersatz, wenn Gewinn und Cashflow nicht taugen"
         elif issues[revenue["key"]] is None and attempt(revenue):
             basis_note = "revenue"
+
+    if best is not None:
+        # übrige taugliche Kennzahlen; eine gerade eingebrochene würde den fairen Wert zu weit drücken
+        others = []
+        for c in primary if best["key"] != FALLBACK[0] else []:
+            if c is best or issues[c["key"]] is not None:
+                continue
+            m, mult = _multiple_series(close, c["points"], c["current"])
+            d = dips(m)
+            if not bool(d.iloc[-1]):
+                others.append((c, _periods(mult, d, c["current"], price)))
+        blend(periods, best, others, price)
 
     # Angezeigt wird keine Stabilität für überwiegend negative Reihen (schrumpfende Verluste sind kein stabiler Gewinn)
     stabilities = [{"key": c["key"], "label": c["label"], "stability": None if mostly_losses(c) else c["stability"],
