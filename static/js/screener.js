@@ -94,7 +94,8 @@ export async function renderScreener(root, listName, isCurrent, symbols = null) 
   try {
     // Watchlist und eigene Liste liegen im Browser: ohne Verbindung fehlen nur die Vorlagen vom Server
     const own = isWatch || listName === CUSTOM;
-    const lists = api.presets().catch((e) => { if (own && e.status === 0) return {}; throw e; });
+    // Handy: Die Watchlist zeigt keine Vorlagen und wartet deshalb nicht auf den Server
+    const lists = isWatch && isLean() ? {} : api.presets().catch((e) => { if (own && e.status === 0) return {}; throw e; });
     [presets, watch, groups] = await Promise.all([lists, getWatchlist(), isWatch ? getGroups() : []]);
   } catch (e) {
     if (isCurrent()) root.innerHTML = `<div class="error-block">${esc(e.message)}</div>`;

@@ -61,6 +61,9 @@ Verkaufte Aktien aus dem Trade-Republic-Export zählen bis zum Verkauf mit, erha
 Kennzahlen je Aktie merkt sich der Browser (`kennzahlenCache` in `api.js`, 6 Stunden frisch, bis 7 Tage alt als Zwischenstand).
 Das Depot zeigt den Stand des letzten Exports von Trade Republic und öffnet mit „Aktualisieren“ gleich die Dateiauswahl; nach 30 Tagen
 erinnert der Start an einen neuen Export (`abgleich.js`).
+Start, Depot und Watchlist zeigen zuerst den zuletzt geladenen Stand mit Uhrzeit und ersetzen ihn, sobald die neuen Kurse da sind
+(`merken.js`). Der Service Worker liefert die Oberfläche aus dem Gerätespeicher und meldet eine neue Version mit „Neu laden“ (`sw.js`).
+Der Server steht bewusst in den USA (iad1): In Frankfurt dauerten Kennzahlen und Verläufe im Vergleich länger.
 Der Start erinnert ans Sichern, wenn es noch keine Sicherung gibt oder sie über 30 Tage alt und überholt ist (`sicherung.js`).
 
 Seiten für den großen Bildschirm (Trusts & Holdings, Screener, Score-Check, Tutorial) bietet das Handy nicht an (`LAPTOP_ONLY` in
