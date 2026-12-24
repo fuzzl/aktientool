@@ -12,7 +12,7 @@ const FILES = [
   "/static/icons/icon-192.png",
   "/static/vendor/echarts.min.js",
   ...[
-    "alarms", "api", "app", "broker", "browse", "buchungen", "calendar", "callput", "charts", "checklist", "compare", "csv",
+    "ablage", "alarms", "api", "app", "broker", "browse", "buchungen", "calendar", "callput", "charts", "checklist", "compare", "csv",
     "daten", "depot", "derivlist", "derivmodel", "derivtable", "format", "glossary", "hebel", "home", "intro", "keys",
     "lexicon", "merken", "mobile", "mode", "nav", "optionmath", "outlook", "pagetours", "profile", "pwa", "recent", "rows",
     "savedfilters", "scorecheck", "screener", "search", "sicherung", "abgleich", "store", "toast", "traderepublic", "trusts", "tutorial", "verlauf", "watch",

@@ -107,6 +107,7 @@ def test_slow_annual_reports_do_not_block_the_answer(monkeypatch):
     gate = threading.Event()
     monkeypatch.setattr(config, "SERVERLESS", True)
     monkeypatch.setattr(esef, "WAIT", 0.05)
+    monkeypatch.setattr(esef, "_down_until", 0.0)
     monkeypatch.setattr(esef, "annual_rows", lambda *a: gate.wait(5) and [])
     with pytest.raises(TimeoutError):
         esef.annual_rows_soon("FR0000120321", [])
@@ -143,3 +144,19 @@ def test_intraday_is_grouped_by_trading_day_and_converted(monkeypatch):
     assert res[1][1] == [[3000, 6.0]]
     raw["days"] = []
     assert client.get("/api/tagesverlauf/MSFT").get_json() == []
+
+
+def test_failed_annual_reports_are_not_awaited_again(monkeypatch):
+    from aktientool.sources import esef
+    calls = []
+
+    def broken(*args):
+        calls.append(args)
+        raise ConnectionError("gestört")
+    monkeypatch.setattr(config, "SERVERLESS", True)
+    monkeypatch.setattr(esef, "_down_until", 0.0)
+    monkeypatch.setattr(esef, "annual_rows", broken)
+    for expected in (ConnectionError, TimeoutError):
+        with pytest.raises(expected):
+            esef.annual_rows_soon("FR0000120321", [])
+    assert len(calls) == 1

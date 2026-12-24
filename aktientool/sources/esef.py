@@ -17,6 +17,7 @@ import gzip
 import http.client
 import json
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -49,16 +50,26 @@ SHARE_COUNTS = {"shares"}
 PLAIN_DIMENSIONS = {"concept", "entity", "period", "unit"}  # Werte mit weiteren Achsen (Segmente …) zählen nicht
 
 
-WAIT = 15
+WAIT = 6
+PAUSE = 30 * 60  # nach einem Fehlschlag so lange nicht erneut darauf warten
+_down_until = 0.0
 _background = ThreadPoolExecutor(4)
 
 
 def annual_rows_soon(isin: str, splits: list[list], fy_month: int | None = None) -> list[dict]:
-    """Wie annual_rows, online aber höchstens WAIT Sekunden (dann TimeoutError). Das Laden läuft im Hintergrund weiter, so
+    """Wie annual_rows, online aber höchstens WAIT Sekunden (dann TimeoutError) und nach einem Fehlschlag für PAUSE gar nicht. Das Laden läuft im Hintergrund weiter, so
     liegen die Berichte beim nächsten Aufruf meist im Cache."""
+    global _down_until
     if not config.SERVERLESS:
         return annual_rows(isin, splits, fy_month)
-    return _background.submit(annual_rows, isin, splits, fy_month).result(timeout=WAIT)
+    if time.time() < _down_until:
+        raise TimeoutError("filings.xbrl.org war gerade erst nicht erreichbar")
+    try:
+        return _background.submit(annual_rows, isin, splits, fy_month).result(timeout=WAIT)
+    except Exception as e:
+        if not (isinstance(e, urllib.error.HTTPError) and e.code < 500):  # „nicht gefunden“ betrifft nur diese Firma
+            _down_until = time.time() + PAUSE
+        raise
 
 
 def covers(isin: str | None) -> bool:

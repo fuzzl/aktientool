@@ -1,4 +1,5 @@
 // Weltauswahl: die größten Aktien der Welt nach Kontinent, Land, Sektor und Branche filtern und nach Kennzahlen sortieren
+import { recallLarge } from "./ablage.js";
 import { api, getWatchlist, toggleWatch } from "./api.js";
 import { takeRowToShow, trackBrowse } from "./browse.js";
 import { NOT_TR_TAG, setTrOnly, trOnly } from "./broker.js";
@@ -324,6 +325,15 @@ let managed = false;
 
 async function waitForData(root, isCurrent) {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  // schon geladen: sofort zeigen, danach prüfen, ob es einen neueren Stand gibt (pollRefresh)
+  if (!memo) {
+    const old = await recallLarge("welt", "alle");
+    if (old?.meta?.version && !memo) memo = { version: old.meta.version, data: old.data, status: old.meta };
+  }
+  if (memo?.status) {
+    managed = !!memo.status.managed;
+    return { status: { ...memo.status, running: false, deep: memo.status.deep && { ...memo.status.deep, running: false } }, data: memo.data, check: true };
+  }
   for (;;) {
     const st = await api.worldStatus();
     if (!isCurrent()) return null;
@@ -340,7 +350,7 @@ async function waitForData(root, isCurrent) {
       continue;
     }
     if (st.ready) {
-      if (!memo || memo.version !== st.version) memo = { version: st.version, data: await api.worldData() };
+      if (!memo || memo.version !== st.version) memo = { version: st.version, data: await api.worldData(st), status: st };
       return { status: st, data: memo.data };
     }
     if (st.error && !st.running) {
@@ -924,13 +934,14 @@ export async function renderWorld(root, params, isCurrent) {
         return;
       }
       if (st.ready && memo?.version !== st.version) {
-        memo = { version: st.version, data: await api.worldData() };
+        memo = { version: st.version, data: await api.worldData(st), status: st };
         if (!isCurrent()) return;
         setData(memo.data);
         normalizeFacets();
         renderControls();
         paint();
       }
+      if (st.deep) { paintDeep(st, st.version); if (st.deep.running) pollDeep(); }
       return;
     }
   }
@@ -960,7 +971,7 @@ export async function renderWorld(root, params, isCurrent) {
       pollDeep();
     });
     $("#w-deep-load")?.addEventListener("click", async () => {
-      memo = { version, data: await api.worldData() };
+      memo = { version, data: await api.worldData({ ...st, version }), status: { ...st, version } };
       if (!isCurrent()) return;
       setData(memo.data);
       normalizeFacets();
@@ -1198,6 +1209,6 @@ export async function renderWorld(root, params, isCurrent) {
   paintDeep(loaded.status);
   paint();
   showReturnRow();
-  if (loaded.status.running) pollRefresh();
+  if (loaded.status.running || loaded.check) pollRefresh();
   if (loaded.status.deep?.running) pollDeep();
 }

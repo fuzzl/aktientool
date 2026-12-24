@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import math
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import pandas as pd
@@ -243,13 +244,65 @@ def _calendar_day(value) -> str | None:
         return None
 
 
-def load(symbol: str, light: bool = False) -> dict:
+def _annual_statements(symbol: str) -> tuple:
+    t = yf.Ticker(symbol)
+    return _safe(lambda: t.income_stmt), _safe(lambda: t.ttm_income_stmt)
+
+
+def _cashflow_statements(symbol: str) -> tuple:
+    t = yf.Ticker(symbol)
+    return _safe(lambda: t.cashflow), _safe(lambda: t.ttm_cashflow)
+
+
+def _expectations(symbol: str, light: bool) -> dict:
+    """Schätzungen der Analysten und ihre Änderungen."""
+    t = yf.Ticker(symbol)
+    out = {"ee": _safe(lambda: t.earnings_estimate), "revisions": _revisions(t)}
+    if not light:
+        out.update({"surprises": _surprises(t), "revenue": _revenue_estimates(t)})
+    return out
+
+
+def _owners(symbol: str) -> tuple:
+    t = yf.Ticker(symbol)
+    return _insider(t), _holders(t)
+
+
+class _Now:
+    """Wie ein Executor, rechnet aber sofort (Hintergrundlauf: eine Abfrage nach der anderen, damit Yahoo nicht drosselt)."""
+
+    @staticmethod
+    def submit(fn, *args):
+        out = fn(*args)
+        return type("Done", (), {"result": staticmethod(lambda: out)})
+
+
+# Höchstens so viele Abfragen gleichzeitig, auch wenn mehrere Profile auf einmal laden
+_pool = ThreadPoolExecutor(8)
+
+
+def load(symbol: str, light: bool = False, need_isin: bool = True) -> dict:
     """Alle Daten einer Aktie. `light` (für den Hintergrundlauf über Tausende Aktien) spart die langsamen
-    Abfragen für ISIN, Termine, Insider und Quartalsüberraschungen."""
+    Abfragen für ISIN, Termine, Insider und Quartalsüberraschungen. Sonst laufen die Abfragen gleichzeitig."""
     t = yf.Ticker(symbol)
     hist = t.history(period="max", auto_adjust=False, actions=True)
     if hist is None or hist.empty:
         raise SymbolNotFound(symbol)
+    run = _Now if light else _pool
+    jobs = {
+        "info": run.submit(lambda: _safe(t.get_info, {}) or {}),
+        "income": run.submit(_annual_statements, symbol),
+        "cashflow": run.submit(_cashflow_statements, symbol),
+        "balance": run.submit(lambda: _safe(lambda: yf.Ticker(symbol).balance_sheet)),
+        "expectations": run.submit(_expectations, symbol, light),
+    }
+    if not light:
+        jobs["calendar"] = run.submit(lambda: _safe(lambda: yf.Ticker(symbol).calendar, {}) or {})
+        jobs["owners"] = run.submit(_owners, symbol)
+        if need_isin:
+            jobs["isin"] = run.submit(lambda: _safe(lambda: yf.Ticker(symbol).isin))
+    got = {k: j.result() for k, j in jobs.items()}
+
     idx = hist.index.tz_localize(None) if hist.index.tz is not None else hist.index
     hist.index = idx.normalize()
 
@@ -261,23 +314,21 @@ def load(symbol: str, light: bool = False) -> dict:
     dividends = [[_day(d), float(v)] for d, v in hist["Dividends"].items() if v and v > 0] if "Dividends" in hist else []
     splits = [[_day(d), float(v)] for d, v in hist["Stock Splits"].items() if v and v > 0] if "Stock Splits" in hist else []
 
-    raw_info = _safe(t.get_info, {}) or {}
+    raw_info = got["info"]
     info = {k: raw_info.get(k) for k in INFO_KEYS}
 
     annual: dict[str, dict] = {}
-    for df, mapping in ((_safe(lambda: t.income_stmt), INCOME_MAP),
-                        (_safe(lambda: t.cashflow), CASHFLOW_MAP),
-                        (_safe(lambda: t.balance_sheet), BALANCE_MAP)):
+    for df, mapping in ((got["income"][0], INCOME_MAP), (got["cashflow"][0], CASHFLOW_MAP), (got["balance"], BALANCE_MAP)):
         for day, fields in _statement(df, mapping).items():
             annual.setdefault(day, {}).update(fields)
     annual = {d: f for d, f in annual.items() if f.get("eps") is not None or f.get("ocf") is not None}
 
     ttm = {}
-    ttm.update(_first_column(_safe(lambda: t.ttm_income_stmt), INCOME_MAP))
-    ttm.update(_first_column(_safe(lambda: t.ttm_cashflow), CASHFLOW_MAP))
+    ttm.update(_first_column(got["income"][1], INCOME_MAP))
+    ttm.update(_first_column(got["cashflow"][1], CASHFLOW_MAP))
 
     estimates = {}
-    ee = _safe(lambda: t.earnings_estimate)
+    ee = got["expectations"]["ee"]
     if ee is not None and not ee.empty:
         for period in ("0y", "+1y"):
             if period in ee.index:
@@ -299,23 +350,22 @@ def load(symbol: str, light: bool = False) -> dict:
         "annual": annual,
         "ttm": ttm,
         "estimates": estimates,
-        "revisions": _revisions(t),
+        "revisions": got["expectations"]["revisions"],
     }
     if light:
         return out
 
-    cal = _safe(lambda: t.calendar, {}) or {}
-    cal = cal if isinstance(cal, dict) else {}
-    isin = _safe(lambda: t.isin)
+    cal = got["calendar"] if isinstance(got["calendar"], dict) else {}
+    isin = got.get("isin")
     out.update({
         "earnings_date": _calendar_day(cal.get("Earnings Date")),
         "ex_dividend_date": _calendar_day(cal.get("Ex-Dividend Date")),
         "dividend_pay_date": _calendar_day(cal.get("Dividend Date")),
         "isin": isin if isinstance(isin, str) and len(isin) == 12 else None,
-        "surprises": _surprises(t),
-        "insider": _insider(t),
-        "revenue_estimates": _revenue_estimates(t),
-        "holders": _holders(t),
+        "surprises": got["expectations"]["surprises"],
+        "insider": got["owners"][0],
+        "revenue_estimates": got["expectations"]["revenue"],
+        "holders": got["owners"][1],
     })
     return out
 

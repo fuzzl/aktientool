@@ -1,5 +1,6 @@
 // Zugriff auf die API. Eigene Daten (Depot, Watchlist, Notizen, Alarme …) liegen im Browser (store.js); was davon in
 // Berechnungen des Servers einfließt (Korrekturen zur Handelbarkeit, eigene Holdings), geht als Kontext mit.
+import { keep } from "./ablage.js";
 import { notify } from "./pwa.js";
 import * as store from "./store.js";
 
@@ -11,7 +12,8 @@ export class ApiError extends Error {
   }
 }
 
-async function request(method, url, payload) {
+// store(Antwort): legt eine erfolgreiche Antwort zusätzlich im Browser ab (ablage.js)
+async function request(method, url, payload, store_ = null) {
   const headers = { Accept: "application/json" };
   // GET mit Kontext: als POST mit „X-HTTP-Method-Override: GET“, der Kontext steht im Körper (siehe server.py)
   const ctx = method === "GET" ? store.context() : null;
@@ -27,6 +29,7 @@ async function request(method, url, payload) {
   } catch (e) {
     throw new ApiError("Keine Verbindung zum Server. Bitte gleich noch einmal versuchen.", 0, null);
   }
+  if (resp.ok) store_?.(resp.clone());
   let body = null;
   try { body = await resp.json(); } catch (e) { /* kein JSON */ }
   if (!resp.ok) throw new ApiError(body?.error || `Fehler ${resp.status}`, resp.status, body);
@@ -80,7 +83,7 @@ export function checkAlertsIfDue() {
 export const api = {
   isins: (list) => request("GET", `/api/isins?i=${enc(list.join(","))}`),
   search: (q) => request("GET", `/api/search?q=${enc(q)}`),
-  profile: (sym, refresh = false) => request("GET", `/api/profile/${enc(sym)}${refresh ? "?refresh=1" : ""}`),
+  profile: (sym, refresh = false) => request("GET", `/api/profile/${enc(sym)}${refresh ? "?refresh=1" : ""}`, undefined, (r) => keep("profil", sym.toUpperCase(), r)),
   outlook: (sym, isin = "") => request("GET", `/api/outlook/${enc(sym)}?isin=${enc(isin)}`),
   summary: (sym, refresh = false) => request("GET", `/api/summary/${enc(sym)}${refresh ? "?refresh=1" : ""}`),
   presets: () => request("GET", "/api/presets"),
@@ -94,7 +97,7 @@ export const api = {
   worldStock: (sym) => request("GET", `/api/world/stock/${enc(sym)}`),
   worldStocks: (syms) => request("GET", `/api/world/stocks?s=${enc(syms.join(","))}`),
   worldStatus: () => request("GET", "/api/world/status"),
-  worldData: () => request("GET", "/api/world/data"),
+  worldData: (status = null) => request("GET", "/api/world/data", undefined, status && ((r) => keep("welt", "alle", r, status))),
   worldRefresh: () => request("POST", "/api/world/refresh"),
   watchlist: () => local(() => store.watchlist()),
   watch: (sym) => local(() => store.watch(sym)),
