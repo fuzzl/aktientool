@@ -7,7 +7,8 @@ import { csvNum, downloadCsv, today } from "./csv.js";
 import * as F from "./format.js";
 import { term } from "./glossary.js";
 import { setPageKeys } from "./keys.js";
-import { isBasic, tourRunning } from "./mode.js";
+import { isBasic, isLean, tourRunning } from "./mode.js";
+import { scorePill, tableToggle } from "./rows.js";
 import { cancelRestore } from "./nav.js";
 import { removeFilter, restoreFilter, saveFilter, savedFilters } from "./savedfilters.js";
 import { toast } from "./toast.js";
@@ -386,8 +387,9 @@ export async function renderWorld(root, params, isCurrent) {
   const $ = (sel) => root.querySelector(sel);
 
   root.innerHTML = `
-    <div class="page-head">
+    <div class="page-head world-head">
       <h1>Weltauswahl</h1>
+      <button type="button" class="btn lean-only" id="w-lean-filter" aria-controls="w-filter-card">Filter</button>
       <p class="muted" id="w-status"></p>
     </div>
     <div class="page-sub">
@@ -429,27 +431,30 @@ export async function renderWorld(root, params, isCurrent) {
           <span class="field-label">Meine Filter</span>
           <span class="saved-row" id="w-saved"></span>
         </div>
+        <button type="button" class="btn primary lean-only" id="w-lean-done"></button>
       </div>
     </div>
     <div class="toolbar results-bar">
-      <div class="segmented scroll" role="group" aria-label="Kennzahlen-Ansicht">
+      <div class="segmented scroll lean-table" role="group" aria-label="Kennzahlen-Ansicht">
         ${views().map(([k, l]) => `<button type="button" data-view="${k}">${l}</button>`).join("")}
       </div>
       <span class="spacer"></span>
       <span id="w-count" class="secondary"></span>
-      <label class="check" for="w-sort">Sortieren nach</label>
+      <label class="check lean-hide" for="w-sort">Sortieren nach</label>
       <select id="w-sort" class="plain"></select>
       <button class="icon-btn" id="w-dir" type="button"></button>
-      <button class="btn small" id="w-csv" type="button" title="Alle Treffer mit allen Kennzahlen als CSV-Datei (für Excel, Numbers, Google Sheets)">CSV</button>
-      <button class="btn primary adv" id="w-analyze" type="button"></button>
+      <button class="btn small lean-table" id="w-csv" type="button" title="Alle Treffer mit allen Kennzahlen als CSV-Datei (für Excel, Numbers, Google Sheets)">CSV</button>
+      <button class="btn primary adv lean-table" id="w-analyze" type="button"></button>
     </div>
     <p class="muted coverage-note" id="w-note" hidden></p>
-    <div class="card table-scroll" style="padding:8px 8px 4px">
-      <table class="data screener world">
+    <div class="card table-scroll" style="padding:8px 8px 4px" id="w-results">
+      <div class="srows lean-only lean-list" id="w-list"></div>
+      <table class="data screener world lean-table">
         <thead><tr id="w-head"></tr></thead>
         <tbody id="w-rows"></tbody>
       </table>
       <div class="more" id="w-more-wrap"><button class="btn" id="w-more" type="button">Weitere ${PAGE} anzeigen</button></div>
+      ${tableToggle()}
     </div>
     <div class="select-bar" id="w-select" hidden></div>`;
 
@@ -717,22 +722,34 @@ export async function renderWorld(root, params, isCurrent) {
     const shown = list.slice(0, S.limit);
     $("#w-rows").innerHTML = shown.map((r) => `<tr data-sym="${esc(r.symbol)}"${picked.has(r.symbol) ? ' class="picked"' : ""}>${cols.map((c) => cell(c, r)).join("")}</tr>`).join("") ||
       `<tr><td colspan="${cols.length}" class="muted" style="text-align:left">Keine Aktie erfüllt alle Filter.</td></tr>`;
+    $("#w-list").innerHTML = shown.map(leanRow).join("") || '<p class="muted">Keine Aktie erfüllt alle Filter.</p>';
     $("#w-more-wrap").hidden = list.length <= S.limit;
     $("#w-more").textContent = `Weitere ${F.int(Math.min(PAGE, list.length - S.limit))} anzeigen`;
-    $("#w-count").textContent = (S.tr && trReady ? `${F.int(list.length)} von ${F.int(trCount)} bei Trade Republic handelbaren Aktien`
+    const long = (S.tr && trReady ? `${F.int(list.length)} von ${F.int(trCount)} bei Trade Republic handelbaren Aktien`
       : `${F.int(list.length)} von ${F.int(rows.length)} Aktien`) +
       (list.length > S.limit ? ` · die ersten ${F.int(Math.min(S.limit, list.length))} angezeigt` : "");
+    $("#w-count").innerHTML = `<span class="lean-hide">${long}</span><span class="lean-only">${F.int(list.length)} ${list.length === 1 ? "Aktie" : "Aktien"}</span>`;
+    $("#w-lean-done").textContent = `${F.int(list.length)} ${list.length === 1 ? "Aktie" : "Aktien"} anzeigen`;
     const n = Math.min(ANALYZE_MAX, list.length);
     const which = n === list.length ? (n === 1 ? "Diesen Treffer" : `Alle ${n} Treffer`) : `Erste ${n} Treffer`;
     $("#w-analyze").textContent = n ? `${which} im Screener analysieren` : "Im Screener analysieren";
     $("#w-analyze").disabled = n === 0;
     $("#w-analyze").dataset.symbols = list.slice(0, n).map((r) => r.symbol).join(",");
-    $("#w-dir").textContent = S.dir > 0 ? "↑ aufsteigend" : "↓ absteigend";
+    $("#w-dir").innerHTML = S.dir > 0 ? '↑<span class="lean-hide"> aufsteigend</span>' : '↓<span class="lean-hide"> absteigend</span>';
     $("#w-dir").setAttribute("aria-label", `Sortierrichtung: ${S.dir > 0 ? "aufsteigend" : "absteigend"}, umschalten`);
     paintChips();
     paintSelect();
     coverageNote();
     writeState(S);
+  }
+
+  // Handy: eine Zeile je Aktie, rechts der Wert, nach dem sortiert ist (sonst der Börsenwert; den Score zeigt das Kästchen)
+  function leanRow(r) {
+    const key = S.sort in METRICS && S.sort !== "score_total" ? S.sort : "market_cap";
+    const notTr = r.tr === 0 && !(S.tr && trReady);
+    return `<a class="srow" href="#/aktie/${encodeURIComponent(r.symbol)}" data-sym="${esc(r.symbol)}">
+      <span class="srow-main"><b>${esc(r.name)}</b><small>${esc(r._country)}${S.sort === "industry" && r.industry ? ` · ${esc(r.industry)}` : ""}${notTr ? " · nicht bei Trade Republic" : ""}</small></span>
+      ${scorePill(r.score_total)}<span class="srow-val"><b>${METRICS[key].fmt(r[key], r)}</b></span></a>`;
   }
 
   // ---- Mehrfachauswahl: vergleichen, im Screener analysieren, auf die Watchlist
@@ -848,6 +865,8 @@ export async function renderWorld(root, params, isCurrent) {
           data-clear="${k}" aria-label="Filter „${esc(text)}“ entfernen" title="Filter entfernen">✕</button></span>`).join("")
       : `<span class="muted">${S.tr && trReady ? "keine weiteren" : "keine, es werden alle Aktien gezeigt"}</span>`;
     $("#w-reset").hidden = !list.length && !S.rules.length;
+    $("#w-filter-card").classList.toggle("unfiltered", !list.length);
+    $("#w-lean-filter").dataset.n = list.length || "";
     $("#w-save-open").hidden = !list.length;
     if (!$("#w-save-form")) paintSaved(); // offenes Namensfeld nicht beim Tippen in anderen Filtern neu aufbauen
   }
@@ -862,6 +881,7 @@ export async function renderWorld(root, params, isCurrent) {
     t.textContent = shut ? "Filter bearbeiten ▾" : "Einklappen ▴";
     t.setAttribute("aria-expanded", String(!shut));
     t.hidden = tourRunning();
+    $("#w-lean-filter").setAttribute("aria-expanded", String(!shut));
   }
   paintPanel = () => { if (isCurrent()) applyPanel(); };
 
@@ -975,7 +995,8 @@ export async function renderWorld(root, params, isCurrent) {
     const i = lastList.findIndex((r) => r.symbol === sym);
     if (i < 0) return;
     if (i >= S.limit) { S.limit = Math.ceil((i + 1) / PAGE) * PAGE; paint(); }
-    const tr = [...$("#w-rows").children].find((x) => x.dataset.sym === sym);
+    const list = $("#w-list").offsetParent ? $("#w-list") : $("#w-rows");
+    const tr = [...list.children].find((x) => x.dataset.sym === sym);
     if (!tr) return;
     cancelRestore();
     tr.scrollIntoView({ block: "center" });
@@ -1156,6 +1177,9 @@ export async function renderWorld(root, params, isCurrent) {
   });
   // Profil aus der Tabelle öffnen: die ganze Trefferliste merken, damit man im Profil weiterblättern kann
   trackBrowse($("#w-rows"), () => `Weltauswahl (${F.int(lastList.length)} Treffer)`, () => lastList.map((r) => [r.symbol, r.name]));
+  trackBrowse($("#w-list"), () => `Weltauswahl (${F.int(lastList.length)} Treffer)`, () => lastList.map((r) => [r.symbol, r.name]));
+  $("#w-lean-filter").addEventListener("click", () => $("#w-toggle").click());
+  $("#w-lean-done").addEventListener("click", () => { $("#w-toggle").click(); window.scrollTo(0, 0); });
   setPageKeys({
     f: () => $("#w-toggle").click(),
     s: () => {

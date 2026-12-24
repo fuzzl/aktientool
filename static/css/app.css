@@ -1272,3 +1272,35 @@ dialog.grp-dialog.grp-manage { width: min(1040px, calc(100vw - 40px)); }
 [data-lean] .browse-bar :is(.browse-prev, .browse-next) { font-size: 0; min-width: 40px; justify-content: center; text-align: center; }
 [data-lean] .browse-prev::after { content: "‹"; font-size: 20px; line-height: 1; }
 [data-lean] .browse-next::after { content: "›"; font-size: 20px; line-height: 1; }
+/* Weltauswahl: Überschrift mit Filter-Knopf, Zahl der Treffer und Sortierung in einer Zeile, darunter die Aktien */
+[data-lean] .world-head #w-status { order: 3; width: 100%; margin: 0; }
+[data-lean] .world-head:not(:has(.help-btn[aria-expanded="true"])) #w-status { display: none; }
+#w-lean-filter:not([data-n=""])[data-n]::after { content: " · " attr(data-n); }
+#w-lean-filter[aria-expanded="true"] { border-color: var(--accent); color: var(--accent-ink); }
+[data-lean] #w-toggle { display: none; }
+[data-lean] .filter-card.collapsed { border: 0; background: none; box-shadow: none; padding: 0; margin-top: 8px; }
+[data-lean] .filter-card.collapsed.unfiltered { display: none; }
+[data-lean] .filter-card.collapsed :is(.filter-title, .tr-only, #w-save-open, #w-reset) { display: none; }
+[data-lean] #w-lean-done { width: 100%; justify-content: center; margin-top: 16px; }
+[data-lean] .results-bar { flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+[data-lean]:not([data-lean-table]) .results-bar { flex-wrap: nowrap; }
+[data-lean] .results-bar #w-count { white-space: nowrap; }
+[data-lean] .results-bar #w-sort { min-width: 0; max-width: 190px; border: 0; background: none; color: var(--accent-ink); }
+[data-lean]:not([data-lean-table]) #w-results { padding: 2px 16px 8px !important; overflow: visible; }
+[data-lean] #w-list { margin-top: 0; }
+[data-lean] #w-results .srow b .muted { display: none; }
+.srow.flash { animation: srow-flash 2.4s ease-out; }
+@keyframes srow-flash { 0%, 40% { background: color-mix(in srgb, var(--status-warning) 26%, transparent); } 100% { background: transparent; } }
+[data-lean] .results-bar .spacer { display: none; }
+[data-lean] .results-bar #w-count { flex: 1; }
+[data-lean] #w-list .srow-val .chip { background: none; color: inherit; padding: 0; font-size: 15px; }
+[data-lean] .filter-card:not(.collapsed) :is(.filter-title, #w-chips > .muted) { display: none; }
+[data-lean] #w-filter-body { display: flex; flex-direction: column; gap: 16px; margin-top: 12px; }
+[data-lean] #w-filter-body[hidden] { display: none; }
+[data-lean] #w-filter-body > * { margin: 0 !important; }
+[data-lean] #w-filter-body > .rules:empty { display: none; }
+[data-lean] #w-filter-body > .filters { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+[data-lean] #w-filter-body > .filters .field { min-width: 0; }
+[data-lean] #w-filter-body > .filters :is(input, select, details.ms, details.ms > summary) { width: 100%; min-width: 0; box-sizing: border-box; }
+[data-lean] #w-saved > .muted { display: none; }
+[data-lean] .filter-head .spacer { display: none; }
