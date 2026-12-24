@@ -6,6 +6,7 @@ import { csvNum, downloadCsv, today } from "./csv.js";
 import * as F from "./format.js";
 import { term } from "./glossary.js";
 import { isBasic } from "./mode.js";
+import { stockRow, tableToggle } from "./rows.js";
 import { toast } from "./toast.js";
 import { flipWatch } from "./watch.js";
 import { childrenOf, clone, flatten, getGroups, groupsOf, openAssign, openManage, pathLabel, saveGroups, saveWithUndo, symbolsIn, topAncestor, ungrouped,
@@ -107,13 +108,14 @@ export async function renderScreener(root, listName, isCurrent, symbols = null) 
   if (!lists.includes(listName)) listName = "Watchlist";
 
   root.innerHTML = `
-    <h1>${isWatch ? "Watchlist" : "Screener"}</h1>
+    ${isWatch ? `<div class="page-head"><h1>Watchlist</h1>
+      <button type="button" class="btn lean-only" id="lean-tools" aria-expanded="false">Filter & Gruppen</button></div>` : "<h1>Screener</h1>"}
     <p class="secondary" style="max-width:860px;margin-top:6px">
       ${isWatch ? "Ihre gemerkten Aktien mit den wichtigsten Kennzahlen. Aktien fügen Sie im Profil über „Zur Watchlist“ hinzu oder übernehmen sie unten aus einer CSV-Datei." :
         "Wählen Sie eine Liste, laden Sie die Kennzahlen und filtern Sie nach Qualität, Dividende und Bewertung. Zum Sortieren auf eine Spaltenüberschrift klicken."}
       <span class="hide-phone">Bereits geladene Aktien kommen aus dem lokalen Cache (6 Stunden gültig).
       Für US-Firmen und Firmen mit SEC-Berichten (z. B. SAP) gibt es 10+ Jahre Bilanzdaten, für andere nur rund 4 Jahre (markiert mit „(4 J.)“).</span></p>
-    <div class="card phone-filters" style="margin-top:14px">
+    <div class="card phone-filters${isWatch ? " lean-fold" : ""}" style="margin-top:14px">
       <div class="filters">
         <div class="field"><label for="list-select">Liste</label>
           <select id="list-select">${lists.map((l) => `<option ${l === listName ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></div>
@@ -134,8 +136,8 @@ export async function renderScreener(root, listName, isCurrent, symbols = null) 
       <div class="progress"><div id="progress-bar"></div></div>
       <div class="muted" id="status-line" style="margin-top:6px;font-size:13px"></div>
     </div>
-    ${isWatch ? `<div class="card grp-bar" id="grp-bar" style="margin-top:12px"></div>
-    <details class="card import-box" id="wimp-box" style="margin-top:12px"><summary>Aktien aus einer Tabelle übernehmen (CSV)</summary>
+    ${isWatch ? `<div class="card grp-bar${groups.length ? "" : " lean-fold"}" id="grp-bar" style="margin-top:12px"></div>
+    <details class="card import-box lean-fold" id="wimp-box" style="margin-top:12px"><summary>Aktien aus einer Tabelle übernehmen (CSV)</summary>
       <p class="secondary" style="font-size:14px;margin:10px 0 8px">Eine Zeile je Aktie: <b>Ticker; Gruppe</b> – die Gruppe darf fehlen.
         Untergruppen mit „›“ oder „&gt;“ (z. B. <i>Zukunftsmärkte › KI</i>), mehrere Gruppen mit „|“. Mit Kopfzeile wird die Spalte „Ticker“ bzw. „Gruppe“
         erkannt, auch in einem CSV-Export der Watchlist. Getrennt durch Semikolon, Komma oder Tab. Vorhandene Aktien und Gruppen bleiben.</p>
@@ -143,7 +145,11 @@ export async function renderScreener(root, listName, isCurrent, symbols = null) 
       <div class="toolbar" style="margin:8px 0 0"><label class="btn small" style="cursor:pointer">Datei wählen …<input type="file" id="wimp-file" accept=".csv,.txt,text/csv,text/plain" hidden></label>
         <button class="btn small primary" type="button" id="wimp-go" disabled>Importieren</button><span class="import-preview" id="wimp-preview"></span></div>
     </details>` : ""}
-    <div class="card table-scroll" style="margin-top:12px;padding:8px 8px 4px">
+    ${isWatch ? `<section class="card lean-only" style="margin-top:12px">
+      <div class="lean-sort lean-list"><label for="lean-sort">Sortiert nach</label><select id="lean-sort">
+        <option value="score">Gesamt-Score</option><option value="change">Veränderung heute</option><option value="name">Name</option></select></div>
+      <div class="srows lean-list" id="lean-rows"></div>${tableToggle()}</section>` : ""}
+    <div class="card table-scroll${isWatch ? " lean-table" : ""}" style="margin-top:12px;padding:8px 8px 4px">
       <table class="data screener">
         <thead><tr>${cols.map((c) => (c.key === "pick"
           ? '<th class="pick" scope="col"><input type="checkbox" id="pick-all" title="Alle angezeigten Zeilen auswählen" aria-label="Alle angezeigten Zeilen auswählen"></th>'
@@ -254,6 +260,7 @@ export async function renderScreener(root, listName, isCurrent, symbols = null) 
       const msg = x.status === "error" ? esc(x.error) : "wird geladen …";
       html.push(`<tr class="${cls}"><td class="name">${esc(x.symbol)}</td><td colspan="${cols.length - 1}" style="text-align:left">${msg}</td></tr>`);
     }
+    paintLeanRows(list);
     const only = groupSet();
     $("#rows").innerHTML = html.join("") || `<tr><td colspan="${cols.length}" style="text-align:left;white-space:normal" class="muted">${
       !state.symbols.length ? (isWatch ? emptyWatchlist() : "Die Liste ist leer.")
@@ -272,6 +279,35 @@ export async function renderScreener(root, listName, isCurrent, symbols = null) 
       : "";
     $("#pick-all").checked = shownOk.length > 0 && shownOk.every((r) => picked.has(r.symbol));
     paintSelect();
+  }
+
+  // ---- Handy: Watchlist als einfache Zeilen. Kurse und Gesamt-Score kommen aus zwei Sammelabfragen und sind deshalb vor den
+  // Kennzahlen der Tabelle da
+  const quick = { quotes: new Map(), world: {} };
+  let leanShown = [];
+  const leanName = (sym) => state.rows.get(sym)?.data?.name || quick.world[sym]?.name || quick.quotes.get(sym)?.name || sym;
+  function paintLeanRows(list) {
+    const box = $("#lean-rows");
+    if (!box) return;
+    const by = $("#lean-sort").value;
+    const val = (sym) => (by === "change" ? quick.quotes.get(sym)?.change : quick.world[sym]?.score_total) ?? -Infinity;
+    const syms = list.map((x) => x.symbol || x.data?.symbol);
+    syms.sort((a, b) => (by === "name" ? 0 : val(b) - val(a) || 0) || leanName(a).localeCompare(leanName(b), "de"));
+    leanShown = syms;
+    box.innerHTML = syms.map((sym) => {
+      const q = quick.quotes.get(sym);
+      const d = state.rows.get(sym)?.data;
+      return stockRow({ symbol: sym, name: leanName(sym), sub: sym, change: q?.change, score: quick.world[sym]?.score_total,
+        value: q ? F.money(q.price, q.currency) : d ? F.money(d.price, d.currency) : "–" });
+    }).join("") || `<div class="muted" style="padding:10px 0">${state.symbols.length ? "Keine Aktie passt zu Gruppe und Filtern." : emptyWatchlist()}</div>`;
+  }
+  async function loadQuick(symbols) {
+    if (!isWatch || !symbols.length) return;
+    const show = () => { if (isCurrent()) paint(); };
+    await Promise.all([
+      api.quotes(symbols.slice(0, 100)).then((qs) => { quick.quotes = new Map(qs.map((q) => [q.symbol, q])); show(); }).catch(() => {}),
+      api.worldStocks(symbols).then((w) => { quick.world = w; show(); }).catch(() => {}),
+    ]);
   }
 
   // ---- Gruppen: Leiste oberhalb der Tabelle und gegliederte Anzeige mit Zwischenüberschriften
@@ -314,6 +350,7 @@ export async function renderScreener(root, listName, isCurrent, symbols = null) 
 
   function paintGroupBar() {
     if (!isWatch) return;
+    $("#grp-bar").classList.toggle("lean-fold", !groups.length); // Handy: ohne Gruppen erst über „Filter & Gruppen“
     const chip = (val, label, n, title = "") => `<button type="button" class="btn small grp-chip" data-group="${esc(val)}" aria-pressed="${state.group === val}"
       ${title ? `title="${esc(title)}"` : ""}>${esc(label)} <span class="grp-n">${F.int(n)}</span></button>`;
     const top = state.group && state.group !== NONE ? topAncestor(groups, state.group) : null;
@@ -380,6 +417,7 @@ export async function renderScreener(root, listName, isCurrent, symbols = null) 
   async function load(symbols) {
     const token = ++loadToken;
     state.symbols = symbols;
+    loadQuick(symbols);
     state.rows = new Map(symbols.map((s) => [s, { symbol: s, status: "loading" }]));
     paint();
     const queue = [...symbols];
@@ -497,6 +535,16 @@ export async function renderScreener(root, listName, isCurrent, symbols = null) 
     });
   });
   $("#csv-btn").addEventListener("click", exportCsv);
+  if (isWatch) {
+    $("#lean-tools").addEventListener("click", (e) => {
+      const on = e.currentTarget.getAttribute("aria-expanded") !== "true";
+      e.currentTarget.setAttribute("aria-expanded", String(on));
+      root.querySelectorAll(".phone-filters, #grp-bar, #wimp-box").forEach((el) => el.classList.toggle("open", on));
+    });
+    $("#lean-sort").value = readPref("handySortierung", "score");
+    $("#lean-sort").addEventListener("change", (e) => { savePref("handySortierung", e.target.value); paint(); });
+    trackBrowse($("#lean-rows"), () => `Watchlist${state.group ? `: ${groupName(state.group)}` : ""}`, () => leanShown.map((s) => [s, leanName(s)]));
+  }
   trackBrowse($("#rows"), () => (isWatch ? `Watchlist${state.group ? `: ${groupName(state.group)}` : ""}` : `Screener: ${listName}`),
     () => shownOk.map((r) => [r.symbol, r.name]));
 

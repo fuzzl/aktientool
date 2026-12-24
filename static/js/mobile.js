@@ -234,7 +234,7 @@ app.addEventListener("touchstart", (e) => {
   swipe = null;
   if (!PHONE.matches || e.touches.length !== 1 || !location.hash.startsWith("#/aktie/")) return;
   // nicht in seitlich scrollbaren Bereichen (Tabellen, Diagramme, Leisten) oder Eingaben
-  if (e.target.closest(".table-scroll, .subnav, canvas, input, select, textarea, [data-no-swipe], .chart")) return;
+  if (e.target.closest(".table-scroll, .subnav, .lean-tabs, .preset-row, canvas, input, select, textarea, [data-no-swipe], .chart")) return;
   const t = e.touches[0];
   swipe = { x: t.clientX, y: t.clientY, at: Date.now() };
 }, { passive: true });
@@ -250,6 +250,26 @@ app.addEventListener("touchend", (e) => {
   const dir = dx < 0 ? "next" : "prev";
   browseStep(sym, dir);
 }, { passive: true });
+
+// ---- Erklärtext unter der Überschrift: auf dem Handy erst nach Antippen von „?“ (nicht bei „Meine Daten“: dort steht, dass
+// die Eingaben nur auf diesem Gerät liegen)
+new MutationObserver(() => {
+  const h1 = app.querySelector("h1:not([data-help])");
+  if (!h1 || location.hash.startsWith("#/daten")) return;
+  let intro = (h1.closest(".page-head") || h1).nextElementSibling;
+  while (intro && !intro.matches("p.secondary, .card")) intro = intro.nextElementSibling;
+  if (!intro?.matches("p.secondary")) return;
+  h1.dataset.help = "";
+  intro.classList.add("intro");
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "help-btn lean-only";
+  b.textContent = "?";
+  b.setAttribute("aria-label", "Erklärung zu dieser Seite");
+  b.setAttribute("aria-expanded", "false");
+  b.addEventListener("click", () => b.setAttribute("aria-expanded", String(intro.classList.toggle("open"))));
+  h1.append(" ", b);
+}).observe(app, { childList: true, subtree: true });
 
 PHONE.addEventListener("change", () => { closeSheet(); showTopbar(); });
 paintBar();

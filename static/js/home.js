@@ -6,6 +6,7 @@ import * as F from "./format.js";
 import { term } from "./glossary.js";
 import { isBasic } from "./mode.js";
 import { clearRecent, recent } from "./recent.js";
+import { stockRow } from "./rows.js";
 import { savedFilters, savedHref } from "./savedfilters.js";
 import { attachSearch } from "./search.js";
 import { tutorialProgress } from "./tutorial.js";
@@ -32,7 +33,7 @@ const loadingLine = (text) => `<p class="muted dash-loading"><span class="spinne
 function recentRow() {
   const list = recent();
   if (!list.length) return "";
-  return `<div class="recent-line" id="h-recent"><span class="muted">Zuletzt angesehen:</span>
+  return `<div class="recent-line lean-hide" id="h-recent"><span class="muted">Zuletzt angesehen:</span>
     <span class="recent-row">${list.slice(0, 10).map((r) => `<a class="btn" href="#/aktie/${encodeURIComponent(r.symbol)}" title="${esc(r.symbol)}">${esc(r.name)}</a>`).join("")}</span>
     <button type="button" class="linklike" id="h-recent-clear" title="Liste der zuletzt angesehenen Aktien leeren">leeren</button></div>`;
 }
@@ -42,8 +43,8 @@ export async function renderHome(root, isCurrent) {
   const basic = isBasic();
   const pick = (links) => links.filter(([, , b]) => b || !basic);
   const mine = savedFilters();
-  root.innerHTML = `
-    <section class="home-head">
+  root.innerHTML = `<div class="home">
+    <section class="home-head lean-hide">
       <div>
         <h1>Übersicht</h1>
         <p class="secondary">Depot, Alarme, Termine und Watchlist auf einen Blick. Neue Kandidaten finden Sie in der Weltauswahl.</p>
@@ -54,7 +55,7 @@ export async function renderHome(root, isCurrent) {
       </div>
     </section>
     ${recentRow()}
-    ${tut.done < tut.total ? `<section class="card tut-teaser" style="margin-top:16px">
+    ${tut.done < tut.total ? `<section class="card tut-teaser lean-hide" style="margin-top:16px">
       <div><h2>${tut.done ? "Tutorial fortsetzen" : "Neu hier? Das Tutorial"}</h2>
         <p class="secondary" style="margin:6px 0 0">In fünf Lektionen führt Sie das Tool durch die eigenen Seiten und zeigt, wie Sie Schritt für Schritt
           Aktien finden, die sich als Investition lohnen könnten.${tut.done ? ` ${tut.done} von ${tut.total} Lektionen geschafft.` : ""}</p></div>
@@ -67,13 +68,13 @@ export async function renderHome(root, isCurrent) {
       <section class="card" id="h-dates"><div class="chart-title"><h2>Nächste Termine</h2><a href="#/termine">Alle Termine →</a></div>${loadingLine("Lade …")}</section>
     </div>
     <section class="card" id="h-watch" style="margin-top:12px">
-      <div class="chart-title"><h2>Watchlist</h2><a href="#/watchlist">Mit allen Kennzahlen öffnen →</a></div>
+      <div class="chart-title"><h2>Watchlist</h2><a href="#/watchlist"><span class="lean-hide">Mit allen Kennzahlen öffnen</span><span class="lean-only">Alle</span> →</a></div>
       <div id="h-watch-body">${loadingLine("Lade Kurse …")}</div>
     </section>
-    <div class="${basic ? "" : "grid two"}" style="margin-top:12px">
+    <div class="home-more ${basic ? "" : "grid two"}" style="margin-top:12px">
       <section class="card">
         <h2>Weltauswahl</h2>
-        <p class="secondary" style="margin-top:6px">Rund 6.000 große Aktien weltweit, nach Region, Sektor und Kennzahlen filterbar.</p>
+        <p class="secondary lean-hide" style="margin-top:6px">Rund 6.000 große Aktien weltweit, nach Region, Sektor und Kennzahlen filterbar.</p>
         <div class="preset-row">
           <a class="btn primary" href="#/welt">Alle Aktien</a>
           ${pick(WORLD_LINKS).map(([l, h]) => `<a class="btn" href="${esc(h)}">${esc(l)}</a>`).join("")}
@@ -81,13 +82,13 @@ export async function renderHome(root, isCurrent) {
         ${mine.length ? `<p class="dash-sub" style="margin-top:12px">Meine Filter</p>
           <div class="preset-row" style="margin-top:4px">${mine.map((f) => `<a class="btn" href="${esc(savedHref(f))}">★ ${esc(f.name)}</a>`).join("")}</div>` : ""}
       </section>
-      ${basic ? "" : `<section class="card">
+      ${basic ? "" : `<section class="card lean-hide">
         <h2>Screener und Werkzeuge</h2>
         <p class="secondary" style="margin-top:6px">Kennzahlen für ganze Listen laden, Aktien vergleichen und prüfen, ob die Scores Rendite bringen.</p>
         <div id="preset-row" class="preset-row"></div>
         <div class="preset-row">${TOOL_LINKS.map(([l, h]) => `<a class="btn" href="${h}">${l}</a>`).join("")}</div>
       </section>`}
-    </div>`;
+    </div></div>`;
   // erst fokussieren, dann die Suche anhängen: so klappt die Liste „Zuletzt angesehen“ nicht ungefragt auf
   // nicht auf Touch-Geräten: dort klappt sonst beim Öffnen die Tastatur auf
   if (!window.matchMedia("(pointer: coarse)").matches) root.querySelector("#hero-search").focus();
@@ -153,7 +154,7 @@ function paintDepot(card, lots, live, worldRows) {
     cost += p.lots.reduce((s, l) => s + l.shares * l.price * (l.currency === "EUR" ? 1 : q.eur_rate ?? 1), 0);
     const dayEur = F.isNum(q.change) ? v - v / (1 + q.change) : 0;
     day += dayEur;
-    movers.push({ sym: p.sym, name: worldRows[p.sym]?.name || q.name || p.sym, change: q.change, dayEur });
+    movers.push({ value: v, shares: p.shares, sym: p.sym, name: worldRows[p.sym]?.name || q.name || p.sym, change: q.change, dayEur });
   }
   const dayPct = value - day ? day / (value - day) : null;
   const pl = value - cost;
@@ -165,7 +166,9 @@ function paintDepot(card, lots, live, worldRows) {
       <div><dt>heute</dt><dd class="${day >= 0 ? "good" : "bad"}">${signedMoney(day)} (${F.signedPct(dayPct, 1)})</dd></div>
       <div><dt>seit Kauf</dt><dd class="${pl >= 0 ? "good" : "bad"}">${signedMoney(pl)} (${F.signedPct(cost ? pl / cost : null, 1)})</dd></div>
     </dl>
-    ${top.length ? `<p class="dash-sub">Größte Bewegungen heute</p><ul class="dash-rows">${top.map((m) => `<li>
+    <div class="srows lean-only">${[...movers].sort((a, b) => b.value - a.value).slice(0, 5).map((m) => stockRow({ symbol: m.sym, name: m.name,
+      sub: `${F.num(m.shares, m.shares % 1 ? 3 : 0)} Stück`, value: F.big(m.value, "€"), change: m.change })).join("")}</div>
+    ${top.length ? `<p class="dash-sub lean-hide">Größte Bewegungen heute</p><ul class="dash-rows lean-hide">${top.map((m) => `<li>
       <a href="#/aktie/${encodeURIComponent(m.sym)}">${esc(m.name)}</a>
       <span class="${m.change >= 0 ? "good" : "bad"}">${F.signedPct(m.change, 1)}</span></li>`).join("")}</ul>` : ""}
     <p class="muted dash-note">${bySym.size} ${bySym.size === 1 ? "Position" : "Positionen"}${missing ? `, ${missing} ohne aktuellen Kurs` : ""} · Kurse von Yahoo, verzögert</p>`;
@@ -176,6 +179,7 @@ function paintAlerts(card, data) {
   const body = card.querySelector(".dash-loading");
   if (!data) { body.outerHTML = '<p class="muted">Alarme nicht verfügbar.</p>'; return; }
   const { alerts, status } = data;
+  card.classList.toggle("lean-hide", !status.unseen); // Handy: nur, wenn es etwas Neues gibt
   if (!alerts.length) {
     body.outerHTML = `<div class="dash-empty"><p class="muted">Noch keine Alarme. Ein Alarm meldet sich zum Beispiel, wenn eine Aktie Ihrer
       Watchlist 10 % unter ihren fairen Wert fällt oder die Dividende gekürzt wird.</p><a class="btn primary" href="#/alarme">Alarm anlegen</a></div>`;
@@ -197,6 +201,7 @@ function paintAlerts(card, data) {
 function paintDates(card, symbols, live, worldRows, depotSyms) {
   const body = card.querySelector(".dash-loading");
   if (!symbols.length) {
+    card.classList.add("lean-hide");
     body.outerHTML = `<div class="dash-empty"><p class="muted">Hier erscheinen die nächsten Quartalszahlen und Dividendentermine der Aktien aus
       Watchlist und Depot. Beide sind noch leer.</p></div>`;
     return;
@@ -217,12 +222,13 @@ function paintDates(card, symbols, live, worldRows, depotSyms) {
     const n = Math.round((Date.parse(`${d}T12:00:00`) - Date.parse(`${today}T12:00:00`)) / 86400000);
     return n === 0 ? "heute" : n === 1 ? "morgen" : `in ${n} Tagen`;
   };
+  card.classList.toggle("lean-hide", !events.length);
   body.outerHTML = events.length ? `
     <ul class="dash-rows dates">${events.slice(0, 6).map((e) => `<li>
       <span class="dash-day" title="${F.date(e.day)}">${F.date(e.day).slice(0, 6)}</span>
       <span class="badge ${e.kind === "Zahlen" ? "neutral" : "good"}">${e.kind}</span>
-      <a href="#/aktie/${encodeURIComponent(e.sym)}">${esc(e.name)}</a>${depotSyms.has(e.sym) ? '<span class="tag">Depot</span>' : ""}
-      <span class="muted">${dayLabel(e.day)}${e.estimate ? ", geschätzt" : ""}</span></li>`).join("")}</ul>
+      <a href="#/aktie/${encodeURIComponent(e.sym)}">${esc(e.name)}</a>${depotSyms.has(e.sym) ? '<span class="tag lean-hide">Depot</span>' : ""}
+      <span class="muted"${e.estimate ? ' title="geschätzt"' : ""}>${dayLabel(e.day)}${e.estimate ? '<span class="lean-hide">, geschätzt</span><span class="lean-only"> (ca.)</span>' : ""}</span></li>`).join("")}</ul>
     <p class="muted dash-note">Zahlen und Dividenden-Zahltage laut Yahoo; Ex-Tage stehen unter „Alle Termine“.</p>`
     : '<p class="muted">In den nächsten 60 Tagen sind keine Zahlen- oder Dividendentermine bekannt. Ex-Tage stehen unter „Alle Termine“.</p>';
 }
@@ -245,7 +251,9 @@ function paintWatch(body, symbols, live, worldRows) {
   const score = (v) => (F.isNum(v) ? `<span class="score-cell"><span class="score-bar" style="--w:${v}%"></span><b>${F.int(v)}</b></span>` : "–");
   const notInWorld = rows.filter((r) => !r.w).length;
   body.innerHTML = `
-    <div class="table-scroll"><table class="data screener">
+    <div class="srows lean-only">${rows.slice(0, 8).map(({ sym, q, w }) => stockRow({ symbol: sym, name: w?.name || q?.name, sub: sym,
+      value: q ? F.money(q.price, q.currency) : "–", change: q?.change, score: w?.score_total })).join("")}</div>
+    <div class="table-scroll lean-hide"><table class="data screener">
       <thead><tr><th>Aktie</th><th>Kurs</th><th>heute</th><th>${term("score_gesamt", "Gesamt-Score")}</th>
         <th>${term("gewinnstabilitaet", "Gewinnstab.")}</th><th>${term("fairer_wert", "vs. fairer Wert")}</th><th>${term("erwartete_rendite", "Erw. Rendite")}</th>
         <th>${term("dividendenrendite", "Div.-Rendite")}</th></tr></thead>
@@ -260,6 +268,6 @@ function paintWatch(body, symbols, live, worldRows) {
         <td class="${(w?.d_exp ?? 0) >= 0.08 ? "good" : (w?.d_exp ?? 0) < 0 ? "bad" : ""}">${F.signedPct(w?.d_exp, 1)}</td>
         <td>${F.pct(w?.div_yield, 2)}</td></tr>`).join("")}</tbody>
     </table></div>
-    <p class="muted dash-note">Sortiert nach Abstand zum fairen Wert (Tiefenanalyse der Weltauswahl).${notInWorld
+    <p class="muted dash-note lean-hide">Sortiert nach Abstand zum fairen Wert (Tiefenanalyse der Weltauswahl).${notInWorld
       ? ` ${notInWorld} ${notInWorld === 1 ? "Aktie ist" : "Aktien sind"} nicht in der Weltauswahl; Kennzahlen dazu in der Watchlist.` : ""}</p>`;
 }

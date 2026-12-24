@@ -49,6 +49,11 @@ dem Gerät. Kurse und Kennzahlen brauchen eine Verbindung und werden bewusst nic
 installierte App einen eigenen Speicher: Eingaben aus Safari oder vom Laptop über „Mehr → Meine Daten“ exportieren und in der
 App importieren. Alarme prüft auch die App nur, solange sie geöffnet ist, und beim Zurückkehren.
 
+**Schlanke Handy-Ansicht** (bis 640 px, `html[data-lean]`, gesteuert in `static/js/mode.js` und am Ende von `app.css`): Start, Depot
+und Watchlist zeigen Aktien als einfache Zeilen („Alle Kennzahlen als Tabelle“ schaltet um), das Kaufformular öffnet sich über „＋ Kauf“,
+Filter und Gruppen der Watchlist über einen Knopf, das Aktienprofil ist in Tabs geteilt, Erklärtexte stehen hinter „?“. Ohne eigene
+Wahl gilt auf dem Handy die Basis-Ansicht. Während der Touren erscheint die volle Ansicht.
+
 ## Lokal starten
 
 ```bash
