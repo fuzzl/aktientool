@@ -1003,7 +1003,7 @@ function price(p) {
         <span class="spacer"></span>
         <span class="muted lean-hide" style="font-size:13px">${unitNote(p, "day")} · Linien per Klick in der Legende ein- und ausblenden</span>
       </div>
-      <p class="day-line lean-only" id="price-sum"></p>
+      <p class="day-line" id="price-sum"></p>
       <div class="chart" id="ch-price"></div>
       <p class="muted" id="price-note" role="status"></p>
       ${foreign(p) && p.eur.history_start && pr.series.length && pr.series[0][0] < p.eur.history_start
@@ -1162,6 +1162,24 @@ function priceChart(root, p) {
     note.textContent = `${range === "1T" ? "Gestrichelt: Schlusskurs am Handelstag davor" : "Gestrichelt: Schlusskurs vor einer Woche"} · Börsenkurse von Yahoo, verzögert, Stand ${day.slice(0, 6)}, ${clock(now[0])} Uhr`;
     text.innerHTML = `${range === "1W" ? "In der letzten Woche" : today ? "Heute" : `Am ${day}`} hat die ${esc(p.name)} Aktie ${F.pct(Math.abs(change), 1)} ${change >= 0 ? "zugelegt" : "verloren"}.`;
   };
+  // Kurve abfahren: Veränderung vom Beginn des Zeitraums bis zur Stelle unter Maus oder Finger
+  const showAt = (at) => {
+    if (at == null) { describe(); return; }
+    if (INTRADAY.includes(range)) {
+      const d = intraday();
+      const pt = d?.pts[at];
+      if (!pt) return;
+      const day = range === "1W" ? `${C.dateDE(pt[0]).slice(0, 6)}, ` : "";
+      showSum(pt[1] / d.base - 1, pt[1] - d.base, `bis ${day}${clock(pt[0])} Uhr`);
+      return;
+    }
+    const i0 = startIndex();
+    let i = t0.findIndex((ms) => ms >= at);
+    if (i < 0) i = t0.length - 1;
+    if (i > 0 && at - t0[i - 1] < t0[i] - at) i -= 1;
+    i = Math.max(i, i0);
+    showSum(closes[i] / closes[i0] - 1, closes[i] - closes[i0], `bis ${C.dateDE(t0[i])}`);
+  };
   const describe = () => {
     if (INTRADAY.includes(range)) { describeIntraday(); return; }
     note.textContent = "";
@@ -1187,6 +1205,7 @@ function priceChart(root, p) {
   });
   root.querySelector("#log-toggle").addEventListener("change", (e) => { log = e.target.checked; chart.update(); });
   paintSeg(); describe();
+  C.track(chart, el, showAt);
 }
 
 // ---------------------------------------------------------------- Scorecard

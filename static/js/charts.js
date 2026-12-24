@@ -35,6 +35,33 @@ function render(entry) {
   entry.chart.setOption(entry.build(theme()), { notMerge: true });
 }
 
+// Meldet beim Abfahren der Kurve die Stelle unter Maus oder Finger: onMove(Achsenwert), am Ende onMove(null).
+// Achsenwert: Zeit in ms, bei Kategorien der Index. Nach dem Loslassen bleibt der Wert kurz stehen.
+export function track({ chart }, el, onMove) {
+  let timer = null;
+  let shown = false;
+  const end = () => { clearTimeout(timer); if (shown) { shown = false; onMove(null); } };
+  chart.on("updateAxisPointer", (e) => {
+    const at = e.axesInfo?.find((a) => a.axisDim === "x")?.value;
+    if (at == null) { end(); return; }
+    shown = true;
+    onMove(at);
+  });
+  el.classList.add("scrub");
+  el.addEventListener("touchstart", () => clearTimeout(timer), { passive: true });
+  for (const name of ["touchend", "touchcancel"]) {
+    el.addEventListener(name, () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (chart.isDisposed()) return;
+        chart.dispatchAction({ type: "hideTip" });
+        chart.dispatchAction({ type: "updateAxisPointer", currTrigger: "leave" });
+        end();
+      }, 1200);
+    }, { passive: true });
+  }
+}
+
 // Charts in einem Bereich entfernen, der gleich aus der Seite verschwindet (z. B. zugeklappte Tabellenzeile)
 export function unmountWithin(root) {
   for (const e of [...registry]) {

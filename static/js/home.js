@@ -221,7 +221,8 @@ async function paintCurve(box, lots, live, isCurrent, history, final = false) {
     <p class="muted dash-note" id="h-curve-note"></p>`;
   const how = `${spans.some((l) => l.to) ? "Mit Verkäufen" : "Nur Aktien im Depot"}${dividends.length ? " und erhaltenen Dividenden, ohne Gebühren" : ", ohne Dividenden und Gebühren"}.${
     missing.length ? ` Ohne Verlauf: ${esc(missing.join(", "))}.` : ""}`;
-  const cut = () => rangeOf(points, RANGES.find(([k]) => k === range)[1], Date.now(), index);
+  // upto: nur bis zu diesem Tag (Kurve abfahren)
+  const cut = (upto = null) => rangeOf(upto ? points.filter(([d]) => d <= upto) : points, RANGES.find(([k]) => k === range)[1], Date.now(), index);
   const build = (t) => {
     const { points: pts, index: msci } = cut();
     const at = (i, pts_ = pts) => pts_.map((p) => [Date.parse(`${p[0]}T12:00:00`), Math.round(p[i] * 100) / 100]);
@@ -240,15 +241,18 @@ async function paintCurve(box, lots, live, isCurrent, history, final = false) {
       ],
     };
   };
-  const sum = () => {
-    const { gain, pct, index: msci } = cut();
+  const sum = (upto = null) => {
+    const { gain, pct, index: msci } = cut(upto);
+    const when = upto ? `bis ${F.date(upto)}` : RANGE_TEXT[range];
+    box.querySelectorAll(".curve-sum").forEach((x) => x.setAttribute("aria-live", upto ? "off" : "polite"));
     const money = (x) => amt(`${x >= 0 ? "+" : "−"}${F.big(Math.abs(x), "€")}`);
-    box.querySelector("#h-gain").innerHTML = `${changePill(pct)} <span>${money(gain)} ${RANGE_TEXT[range]}</span>`;
+    box.querySelector("#h-gain").innerHTML = `${changePill(pct)} <span>${money(gain)} ${when}</span>`;
     const vs = box.querySelector("#h-msci");
     vs.hidden = versus !== "msci";
     const lead = msci && F.isNum(pct) ? (Math.round(pct * 1000) - Math.round(msci.pct * 1000)) / 10 : null;
     vs.innerHTML = msci ? `${changePill(msci.pct)} <span>${money(msci.gain)} im MSCI World${lead == null ? "" : lead === 0 ? " · gleichauf" : ` · Sie liegen ${F.num(Math.abs(lead), 1)} Punkte ${lead > 0 ? "vorn" : "zurück"}`}</span>`
       : "<span>Für diesen Zeitraum ist kein Vergleich mit dem MSCI World möglich.</span>";
+    if (upto) return;
     box.dataset.versus = versus === "msci" && msci ? "msci" : "cost";
     box.querySelector("#h-curve-note").innerHTML = `${how}${versus === "msci" && msci ? " MSCI World: dasselbe Geld zu denselben Zeitpunkten im ETF iShares Core MSCI World, mit Dividenden." : ""}`;
     box.querySelector("#h-chart").setAttribute("aria-label", `Wertentwicklung des Depots ${RANGE_TEXT[range]}: ${F.signedPct(pct, 1)}`);
@@ -256,6 +260,7 @@ async function paintCurve(box, lots, live, isCurrent, history, final = false) {
   sum();
   const chartEl = box.querySelector("#h-chart");
   const chart = C.mount(chartEl, build);
+  C.track(chart, chartEl, (at) => sum(at == null ? null : new Date(at).toLocaleDateString("sv-SE")));
   const onAmounts = () => { if (isCurrent() && chartEl.isConnected) chart.update(); else document.removeEventListener("amounts-changed", onAmounts); };
   document.addEventListener("amounts-changed", onAmounts);
   box.querySelector(".range-seg").addEventListener("click", (e) => {
