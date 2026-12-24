@@ -9,6 +9,7 @@ import { isBasic, isLean } from "./mode.js";
 import { stockRow, tableToggle } from "./rows.js";
 import { attachSearch } from "./search.js";
 import { toast } from "./toast.js";
+import { ISIN_RE, isTradeRepublic, parseTradeRepublic } from "./traderepublic.js";
 
 const esc = F.escapeHtml;
 const MONTHS = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
@@ -95,7 +96,14 @@ export async function renderDepot(root, params, isCurrent) {
     paint();
   }
 
+  // Beim Neuzeichnen (Kurse treffen nach und nach ein) bleiben eingefügte Zeilen und Vorschau stehen
+  let importText = "";
   function paint() {
+    paintBody();
+    const area = body.querySelector("#imp-text");
+    if (area && importText) { area.value = importText; previewImport(); }
+  }
+  function paintBody() {
     if (!lots.length) {
       body.innerHTML = `<div class="card"><p class="muted">Noch keine Positionen. Erfassen Sie oben Ihren ersten Kauf<span class="lean-only"> über „＋ Kauf“</span>, öffnen Sie ein Aktienprofil
         und klicken Sie auf „＋ Depot“ oder übernehmen Sie Ihre Käufe aus einer Tabelle.</p></div>${importBox()}`;
@@ -244,18 +252,24 @@ export async function renderDepot(root, params, isCurrent) {
     toast(`${F.int(out.length)} Käufe als CSV gespeichert (Ordner „Downloads“).`, { kind: "good" });
   }
   function importBox() {
-    return `<details class="card import-box" id="import-box" style="margin-top:12px" ${importOpen ? "open" : ""}><summary>Käufe aus einer Tabelle übernehmen (CSV)</summary>
-      <p class="secondary" style="font-size:14px;margin:10px 0 8px">Eine Zeile je Kauf: <b>Ticker; Stück; Kaufkurs in €; Datum; Notiz</b> – Datum und Notiz
+    return `<details class="card import-box" id="import-box" style="margin-top:12px" ${importOpen ? "open" : ""}><summary>Käufe aus Trade Republic oder einer Tabelle übernehmen (CSV)</summary>
+      <p class="secondary" style="font-size:14px;margin:10px 0 0"><b>Trade Republic:</b> den Transaktionsexport unverändert als Datei wählen. Verkäufe werden
+        abgezogen, Kartenzahlungen, Zinsen und Dividenden übersprungen.</p>
+      <p class="secondary" style="font-size:14px;margin:10px 0 8px"><b>Eigene Tabelle:</b> eine Zeile je Kauf: <b>Ticker oder ISIN; Stück; Kaufkurs in €; Datum; Notiz</b> – Datum und Notiz
         dürfen fehlen. Getrennt durch Semikolon, Komma oder Tab (aus Excel kopiert); eine Kopfzeile wird erkannt. Datum als 15.03.2024 oder 2024-03-15.</p>
       <textarea id="imp-text" spellcheck="false" placeholder="ALV.DE; 10; 245,50; 15.03.2024; Sparplan&#10;SAP.DE; 5; 180; 2023-01-02"></textarea>
-      <div class="toolbar" style="margin:8px 0 0"><label class="btn small" style="cursor:pointer">Datei wählen …<input type="file" id="imp-file" accept=".csv,.txt,text/csv,text/plain" hidden></label>
+      <div class="toolbar" style="margin:8px 0 0"><label class="btn small" style="cursor:pointer">Datei wählen …<input type="file" id="imp-file" hidden></label>
         <button class="btn small primary" type="button" id="imp-go" disabled>Importieren</button><span class="import-preview" id="imp-preview"></span></div>
     </details>`;
   }
-  // gelesene Zeilen prüfen: Ticker, Stück > 0, Kurs > 0, gültiges Datum
+  // gelesene Zeilen prüfen: Ticker oder ISIN, Stück > 0, Kurs > 0, gültiges Datum
   function parseImport(text) {
     const table = parseCsv(text);
-    if (!table.length) return { items: [], errors: [] };
+    if (!table.length) return { items: [], errors: [], warnings: [] };
+    if (isTradeRepublic(table[0])) {
+      const { lots: items, ...tr } = parseTradeRepublic(table);
+      return { items, errors: [], warnings: tr.warnings, tr };
+    }
     let cols = { symbol: 0, shares: 1, price: 2, date: 3, note: 4 };
     const headerRow = F.parseNum(table[0][1]) == null;
     if (headerRow) {
@@ -274,25 +288,88 @@ export async function renderDepot(root, params, isCurrent) {
       const rawDate = (r[cols.date] || "").trim();
       const de = rawDate.match(/^(\d{1,2})\.(\d{1,2})\.(\d{2,4})$/);
       const date = !rawDate ? null : de ? `${de[3].length === 2 ? `20${de[3]}` : de[3]}-${de[2].padStart(2, "0")}-${de[1].padStart(2, "0")}`
-        : /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : undefined;
+        : /^\d{4}-\d{2}-\d{2}([T ].*)?$/.test(rawDate) ? rawDate.slice(0, 10) : undefined;
       if (!symbol) errors.push(`Zeile ${line}: Ticker fehlt`);
       else if (!(shares > 0)) errors.push(`Zeile ${line} (${symbol}): Stückzahl fehlt oder ist nicht größer als 0`);
       else if (!(price > 0)) errors.push(`Zeile ${line} (${symbol}): Kaufkurs fehlt oder ist nicht größer als 0`);
       else if (date === undefined) errors.push(`Zeile ${line} (${symbol}): Datum „${rawDate}“ nicht erkannt`);
       else items.push({ symbol, shares, price, date, note: r[cols.note] || "" });
     });
-    return { items, errors };
+    return { items, errors, warnings: [] };
   }
-  let parsed = { items: [], errors: [] };
-  function previewImport() {
-    parsed = parseImport(body.querySelector("#imp-text").value);
-    const { items, errors } = parsed;
+  // ISINs in Ticker übersetzen; was es bei Yahoo nicht gibt, bleibt draußen und wird genannt
+  const tickers = new Map(); // ISIN -> Ticker, null: unbekannt
+  async function resolveIsins(p) {
+    const open = [...new Set(p.items.map((it) => it.symbol))].filter((s) => ISIN_RE.test(s) && !tickers.has(s));
+    const failed = new Set();
+    for (let i = 0; i < open.length; i += 20) {
+      const part = open.slice(i, i + 20);
+      const res = await api.isins(part);
+      for (const s of part) {
+        if (res.fehler.includes(s)) failed.add(s); else tickers.set(s, res.gefunden[s] || null);
+      }
+    }
+    if (failed.size) throw new Error(`${failed.size} ${failed.size === 1 ? "ISIN" : "ISINs"} gerade nicht abrufbar, bitte gleich noch einmal versuchen`);
+    const unknown = new Map();
+    p.items = p.items.flatMap((it) => {
+      if (!ISIN_RE.test(it.symbol)) return [it];
+      const symbol = tickers.get(it.symbol);
+      if (!symbol) { unknown.set(it.symbol, it.name || it.symbol); return []; }
+      return [{ ...it, symbol }];
+    });
+    for (const [isin, name] of unknown) p.warnings.push(`${name}${name === isin ? "" : ` (${isin})`}: kein Kurs bei Yahoo gefunden, wird nicht übernommen`);
+  }
+  // schon erfasste Käufe (derselbe Export noch einmal): gleicher Ticker, Tag und Kurs
+  function dropKnown(p) {
+    const same = (a, b) => a.symbol === b.symbol && (a.date || "") === (b.date || "") && Math.abs(a.price - b.price) < 1e-6;
+    const pool = [...lots];
+    let changed = 0;
+    const before = p.items.length;
+    p.items = p.items.filter((it) => {
+      let i = pool.findIndex((l) => same(l, it) && Math.abs(l.shares - it.shares) < 1e-6);
+      if (i < 0) { i = pool.findIndex((l) => same(l, it)); if (i >= 0) changed++; }
+      if (i >= 0) pool.splice(i, 1);
+      return i < 0;
+    });
+    p.known = before - p.items.length;
+    if (changed) p.warnings.push(`${changed} ${changed === 1 ? "Kauf steht" : "Käufe stehen"} mit anderer Stückzahl schon im Depot und ${changed === 1 ? "bleibt" : "bleiben"} unverändert`);
+  }
+  let parsed = { items: [], errors: [], warnings: [] };
+  let previewToken = 0;
+  async function previewImport() {
+    const my = ++previewToken;
+    importText = body.querySelector("#imp-text").value;
+    const p = parseImport(importText);
+    parsed = { items: [], errors: [], warnings: [] };
+    const show = (html, ok) => {
+      const box = body.querySelector("#imp-preview");
+      if (!box) return;
+      box.innerHTML = html;
+      body.querySelector("#imp-go").disabled = !ok;
+      body.querySelector("#imp-go").title = p.errors.length ? "Erst die markierten Zeilen korrigieren" : "";
+    };
+    if (p.items.some((it) => ISIN_RE.test(it.symbol))) {
+      show('<span class="muted">Suche die Ticker zu den ISINs …</span>', false);
+      await new Promise((r) => { setTimeout(r, 300); }); // beim Tippen nicht jede Zwischenstufe abfragen
+      if (my !== previewToken) return;
+      try { await resolveIsins(p); } catch (e) {
+        if (my === previewToken) show(`<span class="bad">${esc(e.message)}</span> <button class="btn small" type="button" id="imp-retry">Noch einmal</button>`, false);
+        return;
+      }
+      if (my !== previewToken) return;
+    }
+    if (p.tr) dropKnown(p);
+    parsed = p;
+    const { items, errors, warnings, tr } = p;
     const total = items.reduce((s, it) => s + it.shares * it.price, 0);
-    body.querySelector("#imp-preview").innerHTML = !items.length && !errors.length ? ""
-      : `${items.length ? `<span class="good">${F.int(items.length)} ${items.length === 1 ? "Kauf" : "Käufe"} erkannt (zusammen ${F.money(total, "€")})</span>` : ""}
-        ${errors.length ? `<span class="bad">${errors.length === 1 ? "" : `${errors.length} Fehler: `}${esc(errors.slice(0, 3).join(" · "))}${errors.length > 3 ? " …" : ""}</span>` : ""}`;
-    body.querySelector("#imp-go").disabled = !items.length || errors.length > 0;
-    body.querySelector("#imp-go").title = errors.length ? "Erst die markierten Zeilen korrigieren" : "";
+    const what = `${F.int(items.length)} ${tr ? (items.length === 1 ? "offener Kauf" : "offene Käufe") : items.length === 1 ? "Kauf" : "Käufe"}`;
+    const info = tr ? [`${F.int(tr.buys)} Käufe und ${F.int(tr.sells)} Verkäufe gelesen`, tr.sells ? "Verkäufe von den ältesten Käufen abgezogen" : "",
+      p.known ? `${F.int(p.known)} schon im Depot` : "", tr.ignored ? `${F.int(tr.ignored)} andere Buchungen übersprungen` : ""].filter(Boolean).join(" · ") : "";
+    show(!items.length && !errors.length && !tr && !warnings.length ? ""
+      : `${items.length ? `<span class="good">${what} erkannt (zusammen ${F.money(total, "€")})</span>` : tr ? "<span>Nichts Neues zu übernehmen.</span>" : ""}
+        ${info ? `<span class="muted">Trade Republic: ${info}</span>` : ""}
+        ${errors.length ? `<span class="bad">${errors.length === 1 ? "" : `${errors.length} Fehler: `}${esc(errors.slice(0, 3).join(" · "))}${errors.length > 3 ? " …" : ""}</span>` : ""}
+        ${warnings.length ? `<ul class="import-warn">${warnings.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}`, items.length > 0 && !errors.length);
   }
   async function runImport() {
     const { items } = parsed;
@@ -300,6 +377,8 @@ export async function renderDepot(root, params, isCurrent) {
     try {
       const before = new Set(lots.map((l) => l.id));
       lots = await api.depotImport(items);
+      parsed = { items: [], errors: [], warnings: [] };
+      importText = "";
       const added = lots.filter((l) => !before.has(l.id)).map((l) => l.id);
       importOpen = false;
       toast(`${F.int(added.length)} ${added.length === 1 ? "Kauf" : "Käufe"} übernommen.`, {
@@ -318,6 +397,7 @@ export async function renderDepot(root, params, isCurrent) {
     if (t.closest("[data-save]")) { saveEdit(t.closest("[data-save]").dataset.save); return; }
     if (t.closest("[data-del]")) { removeLot(t.closest("[data-del]").dataset.del); return; }
     if (t.closest("#lots-csv")) { exportLots(); return; }
+    if (t.closest("#imp-retry")) { previewImport(); return; }
     if (t.closest("#imp-go")) runImport();
   });
   body.addEventListener("keydown", (e) => {
@@ -334,6 +414,7 @@ export async function renderDepot(root, params, isCurrent) {
   body.addEventListener("change", async (e) => {
     if (e.target.id !== "imp-file" || !e.target.files[0]) return;
     body.querySelector("#imp-text").value = await e.target.files[0].text();
+    e.target.value = ""; // dieselbe Datei noch einmal wählen können
     previewImport();
   });
   trackBrowse(body, "Depot", () => shown.map((p) => [p.sym, p.d?.name || p.sym]));

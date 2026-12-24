@@ -16,18 +16,20 @@ import socket
 import threading
 import urllib.request
 import webbrowser
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 from flask import Flask, Response, jsonify, request, send_from_directory
 
 from . import alerts, config, deep, derivate, eur, outlook, remote, rueckblick, service, snapshots, trusts, userdata, world
 from .analysis import metrics
-from .cache import cached
+from .cache import cache_age, cached, peek, store
 from .sources import fx, news, onvista, tradegate, wiki, yahoo, yahoo_screener
 
 log = logging.getLogger(__name__)
 app = Flask(__name__, static_folder=None)
 SYMBOL_RE = re.compile(r"^[A-Za-z0-9.\-^=]{1,20}$")
+ISIN_RE = re.compile(r"^[A-Z]{2}[A-Z0-9]{9}[0-9]$")
 
 
 class ApiError(Exception):
@@ -147,6 +149,47 @@ def api_search():
     known = world.members(symbols)
     results.sort(key=lambda r: r["symbol"] not in known)
     return jsonify(results)
+
+
+@app.get("/api/isins")
+def api_isins():
+    """Ticker je ISIN (Depot-Import): ?i=ISIN,ISIN …  -> {gefunden: {ISIN: Ticker}, fehler: [ISIN]}. Unbekannte fehlen in
+    beiden; unter „fehler“ stehen nur die, bei denen Yahoo nicht geantwortet hat (später noch einmal versuchen)."""
+    isins = list(dict.fromkeys(i.strip().upper() for i in request.args.get("i", "").split(",") if i.strip()))
+    if len(isins) > 40:
+        raise ApiError("Höchstens 40 ISINs auf einmal.")
+    if not all(ISIN_RE.match(i) for i in isins):
+        raise ApiError("Ungültige ISIN.")
+    found, failed = {}, []
+
+    def lookup(isin: str):
+        key = f"isin_ticker_{isin}"
+        age = cache_age(key)
+        hit = peek(key) if age is not None and age < config.TTL_ONVISTA_IDS else None
+        if not hit:
+            hit = yahoo.by_isin(isin)
+            if hit:
+                store(key, hit)
+        return hit["symbol"] if hit else None
+
+    rest = []
+    for isin in isins:
+        sym = world.symbol_for_isin(isin)
+        if sym:
+            found[isin] = sym
+        else:
+            rest.append(isin)
+    with ThreadPoolExecutor(4) as pool:
+        jobs = {isin: pool.submit(lookup, isin) for isin in rest}
+    for isin, job in jobs.items():
+        try:
+            sym = job.result()
+            if sym:
+                found[isin] = sym
+        except Exception as e:
+            log.warning("ISIN %s: %s", isin, e)
+            failed.append(isin)
+    return jsonify({"gefunden": found, "fehler": failed})
 
 
 @app.get("/api/profile/<symbol>")

@@ -78,6 +78,7 @@ export function checkAlertsIfDue() {
 }
 
 export const api = {
+  isins: (list) => request("GET", `/api/isins?i=${enc(list.join(","))}`),
   search: (q) => request("GET", `/api/search?q=${enc(q)}`),
   profile: (sym, refresh = false) => request("GET", `/api/profile/${enc(sym)}${refresh ? "?refresh=1" : ""}`),
   outlook: (sym, isin = "") => request("GET", `/api/outlook/${enc(sym)}?isin=${enc(isin)}`),

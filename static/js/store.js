@@ -229,7 +229,7 @@ export function addPosition(data) {
 // Mehrere Käufe auf einmal (CSV-Import): erst alle prüfen, dann alle oder keinen speichern
 export function addPositions(rows) {
   if (!Array.isArray(rows) || !rows.length) throw new StoreError("Keine Käufe zum Importieren.");
-  if (rows.length > 500) throw new StoreError("Höchstens 500 Käufe auf einmal.");
+  if (rows.length > 5000) throw new StoreError("Höchstens 5.000 Käufe auf einmal.");
   const fresh = rows.map((r, i) => {
     try { return lot(r?.symbol, r || {}); } catch (e) { throw new StoreError(`Zeile ${i + 1} (${r?.symbol ?? "?"}): ${e.message}`); }
   });

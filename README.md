@@ -213,8 +213,11 @@ Dividenden nach Monaten, Aufteilung nach Land, Sektor und Währung, Abweichung v
 nach Depotwert gewichtete Scores. Unter „Alle Käufe“ lässt sich jeder Kauf bearbeiten (`PUT /api/depot/<id>`) oder löschen
 („Rückgängig“ über `POST /api/depot/restore`, mit derselben Kennung) und die Liste als CSV sichern. „Käufe aus einer Tabelle
 übernehmen“ liest eingefügte Excel-Zeilen oder eine CSV-Datei (Ticker; Stück; Kaufkurs; Datum; Notiz, Kopfzeile optional,
-Datum als TT.MM.JJJJ oder JJJJ-MM-TT), zeigt vorab erkannte Käufe und Fehler je Zeile und speichert alles oder nichts
-und speichert alles oder nichts. Gespeichert im Browser.
+Datum als TT.MM.JJJJ oder JJJJ-MM-TT; statt des Tickers geht auch die ISIN), zeigt vorab erkannte Käufe und Fehler je Zeile
+und speichert alles oder nichts. Den Transaktionsexport von Trade Republic erkennt es an den Spaltennamen (`static/js/traderepublic.js`): Verkäufe
+werden von den ältesten Käufen abgezogen, Karte, Zinsen und Dividenden übersprungen, Anleihen, Kapitalmaßnahmen und Werte ohne
+Yahoo-Kurs als Hinweis genannt; schon erfasste Käufe kommen nicht doppelt hinein. `GET /api/isins` übersetzt die ISINs in
+Ticker. Gespeichert im Browser.
 
 **Alarme** (`#/alarme`): Kurs fällt unter / steigt über eine Schwelle (in Euro; ältere Alarme ohne Feld `currency` in der
 Kurswährung), Kurs mindestens x % unter dem fairen Wert,
