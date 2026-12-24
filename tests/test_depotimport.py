@@ -78,9 +78,9 @@ def test_api_isins(monkeypatch):
     def by_isin(isin):
         if isin.startswith("LU"):
             raise OSError("gedrosselt")
-        return {"symbol": "EUNL.DE", "name": "x"} if isin == "IE00B4L5Y983" else None
+        return {"symbol": "EUNL.DE", "name": "x"} if isin == "IE00B0000004" else None
     monkeypatch.setattr(yahoo, "by_isin", by_isin)
     c = server.app.test_client()
-    res = c.get("/api/isins?i=US5949181045,IE00B4L5Y983,LU0908500753,DE0000000001").get_json()
-    assert res == {"gefunden": {"US5949181045": "MSFT", "IE00B4L5Y983": "EUNL.DE"}, "fehler": ["LU0908500753"]}
+    res = c.get("/api/isins?i=US5949181045,IE00B4L5Y983,IE00B0000004,LU0000000001,DE0000000001").get_json()
+    assert res == {"gefunden": {"US5949181045": "MSFT", "IE00B4L5Y983": "EUNL.DE", "IE00B0000004": "EUNL.DE"}, "fehler": ["LU0000000001"]}
     assert c.get("/api/isins?i=quatsch").status_code == 400

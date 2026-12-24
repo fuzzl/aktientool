@@ -21,7 +21,7 @@ from datetime import datetime, timezone
 
 from flask import Flask, Response, jsonify, request, send_from_directory
 
-from . import alerts, config, deep, derivate, eur, outlook, remote, rueckblick, service, snapshots, trusts, userdata, world
+from . import alerts, config, deep, derivate, etf_isins, eur, outlook, remote, rueckblick, service, snapshots, trusts, userdata, world
 from .analysis import metrics
 from .cache import cache_age, cached, peek, store
 from .sources import fx, news, onvista, tradegate, wiki, yahoo, yahoo_screener
@@ -174,7 +174,7 @@ def api_isins():
 
     rest = []
     for isin in isins:
-        sym = world.symbol_for_isin(isin)
+        sym = world.symbol_for_isin(isin) or etf_isins.TICKERS.get(isin)
         if sym:
             found[isin] = sym
         else:
