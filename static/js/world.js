@@ -8,7 +8,7 @@ import * as F from "./format.js";
 import { term } from "./glossary.js";
 import { setPageKeys } from "./keys.js";
 import { isBasic, isLean, tourRunning } from "./mode.js";
-import { scorePill, tableToggle } from "./rows.js";
+import { avatar, scorePill, tableToggle } from "./rows.js";
 import { cancelRestore } from "./nav.js";
 import { removeFilter, restoreFilter, saveFilter, savedFilters } from "./savedfilters.js";
 import { toast } from "./toast.js";
@@ -748,7 +748,7 @@ export async function renderWorld(root, params, isCurrent) {
     const key = S.sort in METRICS && S.sort !== "score_total" ? S.sort : "market_cap";
     const notTr = r.tr === 0 && !(S.tr && trReady);
     return `<a class="srow" href="#/aktie/${encodeURIComponent(r.symbol)}" data-sym="${esc(r.symbol)}">
-      <span class="srow-main"><b>${esc(r.name)}</b><small>${esc(r._country)}${S.sort === "industry" && r.industry ? ` · ${esc(r.industry)}` : ""}${notTr ? " · nicht bei Trade Republic" : ""}</small></span>
+      ${avatar(r.symbol, r.name)}<span class="srow-main"><b>${esc(r.name)}</b><small>${esc(r._country)}${S.sort === "industry" && r.industry ? ` · ${esc(r.industry)}` : ""}${notTr ? " · nicht bei Trade Republic" : ""}</small></span>
       ${scorePill(r.score_total)}<span class="srow-val"><b>${METRICS[key].fmt(r[key], r)}</b></span></a>`;
   }
 

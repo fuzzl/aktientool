@@ -17,7 +17,7 @@ import threading
 import urllib.request
 import webbrowser
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from flask import Flask, Response, jsonify, request, send_from_directory
 
@@ -378,6 +378,38 @@ def api_quotes():
                      "dividend_date": _day(q.get("dividendDate"))}
                     for q in yahoo_screener.quotes(syms)])
     return jsonify(_with_live(rows, world.isins(syms)))
+
+
+def _thin(rows: list[list], daily_from: str) -> list[list]:
+    """Tageskurse ab `daily_from`, davor nur der letzte Kurs je Kalenderwoche: hält die Antwort klein."""
+    weekly = {date.fromisoformat(d).isocalendar()[:2]: [d, v] for d, v in rows if d < daily_from}
+    return [*weekly.values(), *([d, v] for d, v in rows if d >= daily_from)]
+
+
+def _eur_closes(sym: str, currency: str | None, now: dict | None) -> list[list]:
+    """Schlusskurse der letzten 10 Jahre in Euro zum Wechselkurs des jeweiligen Tages, ausgedünnt; leer, wenn es nichts gibt."""
+    try:
+        rows = cached(f"verlauf_{sym}", config.TTL_YAHOO, lambda: yahoo.daily_closes(sym, "10y"))
+        if not rows or not currency:
+            return []
+        rates = fx.ToEur(currency, now).at([d for d, _ in rows])
+        out = [[d, float(f"{c * r:.6g}")] for (d, c), r in zip(rows, rates) if r == r]
+    except Exception:  # eine Aktie ohne Verlauf darf die Kurve der übrigen nicht verhindern
+        log.warning("Kein Kursverlauf für %s", sym, exc_info=True)
+        return []
+    return _thin(out, (date.today() - timedelta(days=370)).isoformat())
+
+
+@app.get("/api/verlauf")
+def api_history():
+    """{Ticker: [[Tag, Schlusskurs in Euro], …]} für die Wertkurve des Depots. Käufe und Stückzahlen bleiben im Browser."""
+    syms = _symbols(request.args.get("s", ""))
+    if not syms:
+        return jsonify({})
+    ccy = {q.get("symbol"): q.get("currency") for q in yahoo_screener.quotes(syms)}
+    now = fx.eur_quotes(list({c for c in ccy.values() if c}))
+    with ThreadPoolExecutor(6) as pool:
+        return jsonify(dict(zip(syms, pool.map(lambda s: _eur_closes(s, ccy.get(s), now.get(ccy.get(s))), syms))))
 
 
 def _day(ts) -> str | None:
