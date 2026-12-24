@@ -1,4 +1,6 @@
 // App auf dem Handy: Service Worker anmelden, Installation anbieten, fehlende Verbindung anzeigen, Mitteilungen
+import { toast } from "./toast.js";
+
 let prompt = null; // Installationsdialog des Browsers (Chrome/Edge); Safari hat keinen
 
 export const installed = () => window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
@@ -56,5 +58,8 @@ export function initPwa() {
 
   if (!("serviceWorker" in navigator)) return; // z. B. ohne HTTPS im Heimnetz
   navigator.serviceWorker.register("/sw.js").catch(() => {});
-  navigator.serviceWorker.addEventListener("message", (e) => { if (e.data?.goto) location.hash = e.data.goto; });
+  navigator.serviceWorker.addEventListener("message", (e) => {
+    if (e.data?.goto) location.hash = e.data.goto;
+    if (e.data?.updated) toast("Eine neue Version ist da.", { action: "Neu laden", onAction: () => location.reload(), ms: 20000 });
+  });
 }

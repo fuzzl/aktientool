@@ -1517,3 +1517,7 @@ html[data-lean] { overscroll-behavior-y: contain; }
 [data-lean] [data-direct] .import-box > :not(.direct-only, .toolbar) { display: none; }
 [data-lean] [data-direct] .import-box .toolbar { flex-direction: column-reverse; align-items: stretch; gap: 10px; }
 [data-lean] [data-direct] .import-box .toolbar > .btn { justify-content: center; text-align: center; }
+/* Handy: Zeitpunkt der angezeigten Kurse */
+.stand { display: flex; align-items: center; gap: 6px; min-height: 18px; margin: 2px 0 0; font-size: 13px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+#depot-body .stand { justify-content: center; margin: 0 0 6px; }
+#lean-rows .stand { margin: 8px 0 2px; }

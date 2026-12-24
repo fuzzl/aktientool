@@ -5,7 +5,8 @@ import { NOT_TR_TAG } from "./broker.js";
 import { csvNum, downloadCsv, today } from "./csv.js";
 import * as F from "./format.js";
 import { term } from "./glossary.js";
-import { isBasic } from "./mode.js";
+import { recall, remember, standLine } from "./merken.js";
+import { isBasic, isLean } from "./mode.js";
 import { stockRow, tableToggle } from "./rows.js";
 import { toast } from "./toast.js";
 import { flipWatch } from "./watch.js";
@@ -283,7 +284,7 @@ export async function renderScreener(root, listName, isCurrent, symbols = null) 
 
   // ---- Handy: Watchlist als einfache Zeilen. Kurse und Gesamt-Score kommen aus zwei Sammelabfragen und sind deshalb vor den
   // Kennzahlen der Tabelle da
-  const quick = { quotes: new Map(), world: {} };
+  const quick = { quotes: new Map(), world: {}, stand: null };
   let leanShown = [];
   const leanName = (sym) => state.rows.get(sym)?.data?.name || quick.world[sym]?.name || quick.quotes.get(sym)?.name || sym;
   function paintLeanRows(list) {
@@ -294,19 +295,31 @@ export async function renderScreener(root, listName, isCurrent, symbols = null) 
     const syms = list.map((x) => x.symbol || x.data?.symbol);
     syms.sort((a, b) => (by === "name" ? 0 : val(b) - val(a) || 0) || leanName(a).localeCompare(leanName(b), "de"));
     leanShown = syms;
-    box.innerHTML = syms.map((sym) => {
+    box.innerHTML = (syms.length ? standLine(quick.stand) : "") + (syms.map((sym) => {
       const q = quick.quotes.get(sym);
       const d = state.rows.get(sym)?.data;
       return stockRow({ symbol: sym, name: leanName(sym), sub: sym, change: q?.change, score: quick.world[sym]?.score_total,
         value: q ? F.money(q.price, q.currency) : d ? F.money(d.price, d.currency) : "–" });
-    }).join("") || `<div class="muted" style="padding:10px 0">${state.symbols.length ? "Keine Aktie passt zu Gruppe und Filtern." : emptyWatchlist()}</div>`;
+    }).join("") || `<div class="muted" style="padding:10px 0">${state.symbols.length ? "Keine Aktie passt zu Gruppe und Filtern." : emptyWatchlist()}</div>`);
   }
   async function loadQuick(symbols) {
     if (!isWatch || !symbols.length) return;
     const show = () => { if (isCurrent()) paint(); };
+    // Handy: zuerst der zuletzt geladene Stand (mit Uhrzeit), die neuen Kurse ersetzen ihn
+    if (isLean()) {
+      const old = recall("kurse", symbols);
+      quick.quotes = new Map(Object.entries(old.data));
+      quick.world = recall("welt", symbols).data;
+      quick.stand = old.at ? { at: old.at, state: "busy" } : null;
+    }
     await Promise.all([
-      api.quotes(symbols.slice(0, 100)).then((qs) => { quick.quotes = new Map(qs.map((q) => [q.symbol, q])); show(); }).catch(() => {}),
-      api.worldStocks(symbols).then((w) => { quick.world = w; show(); }).catch(() => {}),
+      api.quotes(symbols.slice(0, 100)).then((qs) => {
+        if (!qs.length) throw new Error("keine Kurse");
+        for (const q of qs) quick.quotes.set(q.symbol, q);
+        if (isLean()) { remember("kurse", Object.fromEntries(qs.map((q) => [q.symbol, q]))); quick.stand = { at: Date.now(), state: "ok" }; }
+        show();
+      }).catch(() => { if (quick.stand) { quick.stand.state = "failed"; show(); } }),
+      api.worldStocks(symbols).then((w) => { quick.world = w; if (isLean()) remember("welt", w); show(); }).catch(() => {}),
     ]);
   }
 

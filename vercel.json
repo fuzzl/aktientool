@@ -5,6 +5,7 @@
   "installCommand": "",
   "outputDirectory": "static",
   "cleanUrls": false,
+  "regions": ["fra1"],
   "functions": {
     "api/index.py": {
       "maxDuration": 300,
