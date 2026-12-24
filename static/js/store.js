@@ -299,6 +299,11 @@ export function depotSpans() {
   ...replay(moves).spans.filter((s) => s.symbol).map((s) => ({ ...s, currency: "EUR" }))];
 }
 
+// Erhaltene Dividenden laut Trade Republic, für die Wertkurve
+export function depotDividends() {
+  return replay(movements()).dividends.filter((d) => d.symbol).map((d) => ({ symbol: d.symbol, date: d.date, net: d.net }));
+}
+
 // Einen Kauf korrigieren; nur die übergebenen Felder ändern sich, die Währung bleibt, wie sie war
 export function updatePosition(id, data) {
   const items = positions();

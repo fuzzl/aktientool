@@ -1371,14 +1371,17 @@ dialog.grp-dialog.grp-manage { width: min(1040px, calc(100vw - 40px)); }
 /* Start: Wert mit Kurve */
 [data-lean] .home > h1 { order: 0; }
 [data-lean] .home #h-movers { order: 2; }
+[data-lean] .home #h-backup { order: 2; }
 [data-lean] .home #h-watch { order: 3; }
 [data-lean] .home :is(.dash-big), [data-lean] #depot-body .dash-big { font-size: 38px; font-weight: 750; letter-spacing: -.02em; }
 .day-line, .curve-sum { display: flex; align-items: center; gap: 8px; margin: 6px 0 0; font-size: 15px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 .curve { height: 210px; margin: 6px 0 10px; }
 .curve-wait { border-radius: 14px; background: var(--surface-2); opacity: .6; }
-.curve-key { display: flex; gap: 16px; margin: 10px 0 0; font-size: 13px; color: var(--text-secondary); }
-.curve-key span::before { content: ""; display: inline-block; width: 16px; margin-right: 6px; vertical-align: 4px; border-top: 2px solid var(--series-1); }
-.curve-key .k-dash::before { border-top-style: dashed; border-color: var(--text-muted); }
+.curve-key { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin: 10px 0 0; font-size: 13px; color: var(--text-secondary); }
+.curve-key .k-line::before { content: ""; display: inline-block; width: 16px; margin-right: 6px; vertical-align: 4px; border-top: 2px solid var(--series-1); }
+.curve-key .segmented { margin: 0 0 0 auto; }
+[data-versus="msci"] #h-versus [data-versus="msci"]::before { content: ""; display: inline-block; width: 12px; margin-right: 6px; vertical-align: 4px; border-top: 2px solid var(--series-2); }
+[data-versus="cost"] #h-versus [data-versus="cost"][aria-pressed="true"]::before { content: ""; display: inline-block; width: 12px; margin-right: 6px; vertical-align: 4px; border-top: 2px dashed var(--text-muted); }
 /* Depot: ein Bereich nach dem anderen */
 [data-lean] #depot-body[data-view="wert"] > [data-v]:not([data-v~="wert"]),
 [data-lean] #depot-body[data-view="dividenden"] > [data-v]:not([data-v~="dividenden"]),

@@ -115,6 +115,7 @@ export async function renderDepot(root, params, isCurrent) {
   let moves = []; // Buchungen aus Trade Republic (Käufe, Verkäufe, Dividenden)
   const rows = new Map(); // Kennzahlen je Ticker (bleiben bei Änderungen an den Käufen erhalten)
   const live = new Map(); // aktuelle Kurse je Ticker
+  const world = new Map(); // Land und Sektor laut Weltauswahl, bis die Kennzahlen da sind
   let lotsOpen = false; // „Alle Käufe“ aufgeklappt
   let importOpen = false;
   let editing = null; // Id des Kaufs, der gerade bearbeitet wird
@@ -129,10 +130,15 @@ export async function renderDepot(root, params, isCurrent) {
     const missing = [...new Set(lots.map((l) => l.symbol))].filter((s) => !rows.has(s));
     if (!missing.length) { paint(); return; }
     if (!body.querySelector(".grid.tiles")) body.innerHTML = '<div class="loading-block"><div class="spinner"></div>Lade Kurse und Kennzahlen …</div>';
+    // Kurse, Kennzahlen und (Handy) Land und Sektor aus der Weltauswahl gleichzeitig holen; gezeichnet wird ab den Kursen
+    let priced = false;
+    const paintLater = debounce(() => alive() && priced && paint(), 200);
+    const summaries = loadSummaries(missing, (sym, r) => { rows.set(sym, r); paintLater(); }, alive, { stale: true });
+    if (isLean()) api.worldStocks(missing).then((r) => { for (const [sym, w] of Object.entries(r)) world.set(sym, { country: w.country_name, sector: w.sector }); paintLater(); }).catch(() => {});
     try { for (const q of await api.quotes(missing)) live.set(q.symbol, q); } catch (e) { /* ohne Live-Kurse: Kurse aus dem Profil */ }
-    if (alive() && isLean() && live.size) paint(); // Handy: Wert und Positionen sofort, Kennzahlen kommen nach
-    const paintLater = debounce(() => alive() && paint(), 200);
-    await loadSummaries(missing, (sym, r) => { rows.set(sym, r); paintLater(); }, alive);
+    priced = true;
+    if (alive() && (rows.size || (isLean() && live.size))) paint(); // Handy: Wert und Positionen sofort, Kennzahlen kommen nach
+    await summaries;
     if (!alive()) return;
     paint();
   }
@@ -278,7 +284,7 @@ export async function renderDepot(root, params, isCurrent) {
       const m = new Map();
       for (const p of sorted) {
         if (p.valueEur == null) continue;
-        const k = ringKey === "sym" ? p.d?.name || p.q?.name || p.sym : ringKey === "ccy" ? p.ccy || "?" : p.d?.[ringKey] || KIND_LABEL[p.d?.kind] || (p.status ? "unbekannt" : "wird geladen");
+        const k = ringKey === "sym" ? p.d?.name || p.q?.name || p.sym : ringKey === "ccy" ? p.ccy || "?" : p.d?.[ringKey] || (!p.d && world.get(p.sym)?.[ringKey]) || KIND_LABEL[p.d?.kind] || (p.status ? "unbekannt" : "wird geladen");
         const id = ringKey === "sym" ? p.sym : k;
         m.set(id, { name: k, value: (m.get(id)?.value || 0) + p.valueEur });
       }

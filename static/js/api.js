@@ -135,6 +135,7 @@ export const api = {
   depotImport: (items) => local(() => store.addPositions(items)),
   depotMoves: () => local(() => store.movements()),
   depotSpans: () => local(() => store.depotSpans()),
+  depotDividends: () => local(() => store.depotDividends()),
   depotPlan: (moves) => local(() => store.planImport(moves)),
   depotApply: (plan) => local(() => store.applyPlan(plan)),
   depotUndo: (before) => local(() => store.restoreDepot(before)),
@@ -163,21 +164,62 @@ export const api = {
   snapshotEval: (from, to, key, dir) => request("GET", `/api/snapshots/eval?from=${enc(from)}&to=${enc(to)}&key=${enc(key)}${dir ? `&dir=${dir}` : ""}`),
 };
 
-// Kennzahlen für viele Aktien nacheinander laden (Yahoo drosselt bei zu vielen parallelen Abfragen).
-// onRow(symbol, {status, data|error}) wird nach jeder Aktie aufgerufen; isAlive() bricht ab, wenn die Seite gewechselt wurde.
-export async function loadSummaries(symbols, onRow, isAlive = () => true, concurrency = 3) {
-  const queue = [...symbols];
+// Zuletzt geladene Kennzahlen je Ticker, damit Depot und Watchlist beim nächsten Öffnen sofort vollständig sind.
+// Liegt nur in diesem Browser; der Server hält seine Fassung genauso lange (TTL_YAHOO).
+const ROWS_KEY = "kennzahlenCache";
+const ROWS_FRESH = 6 * 3600000;
+const ROWS_SHOWN = 7 * 86400000; // so lange werden ältere Werte gezeigt, während neue laden
+const ROWS_MAX = 200;
+let rowCache = null;
+const cachedRows = () => {
+  if (!rowCache) try { rowCache = new Map(JSON.parse(localStorage.getItem(ROWS_KEY)) || []); } catch (e) { rowCache = new Map(); }
+  return rowCache;
+};
+let saveTimer = null;
+function keepRow(sym, data) {
+  const rows = cachedRows();
+  rows.delete(sym);
+  rows.set(sym, { t: Date.now(), data });
+  while (rows.size > ROWS_MAX) rows.delete(rows.keys().next().value);
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => { try { localStorage.setItem(ROWS_KEY, JSON.stringify([...rows])); } catch (e) { /* nur Komfort */ } }, 300);
+}
+document.addEventListener("store-changed", (e) => {
+  if (e.detail.name !== "*") return; // alles gelöscht
+  clearTimeout(saveTimer);
+  rowCache = null;
+  try { localStorage.removeItem(ROWS_KEY); } catch (err) { /* nichts gespeichert */ }
+});
+
+// Kennzahlen für viele Aktien laden, wenige gleichzeitig (Yahoo drosselt bei zu vielen parallelen Abfragen).
+// onRow(symbol, {status, data|error}) wird je Aktie einmal aufgerufen; isAlive() bricht ab, wenn die Seite gewechselt wurde.
+// Gemerkte Werte kommen sofort. stale: auch ältere, dann folgt für diese Aktien ein zweiter Aufruf mit den neuen.
+export async function loadSummaries(symbols, onRow, isAlive = () => true, { concurrency = 4, stale = false } = {}) {
+  const queue = [];
+  const old = new Set();
+  for (const sym of symbols) {
+    const hit = cachedRows().get(sym);
+    const age = hit ? Date.now() - hit.t : Infinity;
+    if (age >= ROWS_FRESH) queue.push(sym);
+    if (age < ROWS_FRESH || (stale && age < ROWS_SHOWN)) {
+      old.add(sym);
+      onRow(sym, { status: "ok", data: hit.data });
+    }
+  }
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const worker = async () => {
     while (queue.length && isAlive()) {
       const sym = queue.shift();
       for (let attempt = 0; ; attempt++) {
         try {
-          onRow(sym, { status: "ok", data: await api.summary(sym) });
+          const data = await api.summary(sym);
+          if (!data.incomplete) keepRow(sym, data);
+          else if (old.has(sym)) break; // ältere, vollständige Werte stehen schon da
+          onRow(sym, { status: "ok", data });
           break;
         } catch (e) {
           if (e.status === 429 && attempt < 2) { await sleep(20000); continue; }
-          onRow(sym, { status: "error", error: e.message });
+          if (!old.has(sym)) onRow(sym, { status: "error", error: e.message });
           break;
         }
       }

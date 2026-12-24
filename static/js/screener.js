@@ -1,5 +1,5 @@
 // Screener und Watchlist: Kennzahlen für eine Liste von Aktien laden, filtern und sortieren
-import { api, getWatchlist, setWatchMany, toggleWatch } from "./api.js";
+import { api, getWatchlist, loadSummaries, setWatchMany, toggleWatch } from "./api.js";
 import { trackBrowse } from "./browse.js";
 import { NOT_TR_TAG } from "./broker.js";
 import { csvNum, downloadCsv, today } from "./csv.js";
@@ -420,27 +420,8 @@ export async function renderScreener(root, listName, isCurrent, symbols = null) 
     loadQuick(symbols);
     state.rows = new Map(symbols.map((s) => [s, { symbol: s, status: "loading" }]));
     paint();
-    const queue = [...symbols];
-    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-    const worker = async () => {
-      while (queue.length) {
-        if (token !== loadToken || !isCurrent()) return;
-        const sym = queue.shift();
-        for (let attempt = 0; ; attempt++) {
-          try {
-            state.rows.set(sym, { symbol: sym, status: "ok", data: await api.summary(sym) });
-            break;
-          } catch (e) {
-            // Yahoo drosselt bei vielen Abfragen: kurz warten und erneut versuchen
-            if (e.status === 429 && attempt < 2) { await sleep(20000); continue; }
-            state.rows.set(sym, { symbol: sym, status: "error", error: e.message });
-            break;
-          }
-        }
-        if (token === loadToken && isCurrent()) paint();
-      }
-    };
-    await Promise.all(Array.from({ length: CONCURRENCY }, worker));
+    const alive = () => token === loadToken && isCurrent();
+    await loadSummaries(symbols, (sym, r) => { state.rows.set(sym, { symbol: sym, ...r }); if (alive()) paint(); }, alive, { concurrency: CONCURRENCY, stale: true });
   }
 
   $("#list-select").addEventListener("change", (e) => { location.hash = `#/screener?list=${encodeURIComponent(e.target.value)}`; });

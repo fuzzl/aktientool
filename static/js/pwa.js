@@ -33,6 +33,8 @@ export async function notify(title, body) {
 }
 
 export function initPwa() {
+  // Installierte App: Der Browser soll Depot und Notizen bei Platzmangel nicht von selbst löschen
+  if (installed()) navigator.storage?.persist?.().catch(() => {});
   window.addEventListener("beforeinstallprompt", (e) => {
     e.preventDefault();
     prompt = e;

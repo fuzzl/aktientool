@@ -240,7 +240,7 @@ def _filings(symbol: str, info: dict, isin: str | None, splits: list, warnings: 
         fye = info.get("lastFiscalYearEnd")
         fy_month = dt.datetime.fromtimestamp(fye, dt.timezone.utc).month if isinstance(fye, (int, float)) else None
         try:
-            rows = esef.annual_rows(isin, splits, fy_month)
+            rows = esef.annual_rows_soon(isin, splits, fy_month)
             if rows:
                 out.append(("ESEF", rows))
         except Exception as e:
@@ -430,6 +430,8 @@ def summary_row(symbol: str, refresh: bool = False, light: bool = False, isin: s
         "loss_making": p["quality"]["loss_making"],
         "fundamentals_source": p["data"]["fundamentals_source"],
         "sec_failed": p["data"].get("sec_failed", False),
+        # eine Quelle für Jahresabschlüsse fehlte vorübergehend: Der Browser merkt sich die Zeile dann nicht
+        "incomplete": any("nicht erreichbar" in w for w in p["data"]["warnings"]),
         "div_yield": p["facts"]["dividend_yield"],
         "div_ttm": div.get("ttm") if div.get("pays") else 0.0,
         "div_growth": div.get("growth") if div.get("pays") else None,
