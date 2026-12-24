@@ -125,6 +125,8 @@ function wireLeanTabs(root, symbol) {
   });
 }
 
+// Als installierte App gibt es keine Zurück-Taste des Browsers
+const BACK = '<button type="button" class="back-btn lean-only" data-back>‹ Zurück</button>';
 export async function renderProfile(root, symbol, isCurrent, refresh = false) {
   root.innerHTML = browseBar(symbol) + loading(`Lade ${symbol} …`, "Beim ersten Aufruf werden Kurse, Bilanzdaten und Schätzungen geholt. Das dauert einige Sekunden.");
   wireBrowseBar(root, symbol);
@@ -146,7 +148,8 @@ export async function renderProfile(root, symbol, isCurrent, refresh = false) {
   const build = { outlook: outlookSection, quality, business, signals, price, scorecard, valuation, fairvalue: fairValue, dividend, annual, derivatives, notes };
   // bei Trusts und Holdings zählt der Abschlag zum inneren Wert mehr als KGV & Co.: deshalb vor „Auf einen Blick“
   const tabs = `<nav class="lean-tabs lean-only" aria-label="Bereiche">${LEAN_TABS.map(([k, l]) => `<button type="button" data-tab="${k}">${l}</button>`).join("")}</nav>`;
-  root.innerHTML = `<div class="profile">${[browseBar(p.symbol), head(p), tabs, trustCard(p), glance(p), overview(), subnav(), ...sections().filter(([id]) => !TOP_SECTIONS.has(id)).map(([id]) => build[id](p))].join("")}</div>`;
+  root.innerHTML = `<div class="profile">${[browseBar(p.symbol) || BACK, head(p), tabs, trustCard(p), glance(p), overview(), subnav(), ...sections().filter(([id]) => !TOP_SECTIONS.has(id)).map(([id]) => build[id](p))].join("")}</div>`;
+  root.querySelector("[data-back]")?.addEventListener("click", () => { if (history.length > 1) history.back(); else location.hash = "#/"; });
   wireLeanTabs(root, p.symbol);
   wireBrowseBar(root, p.symbol);
   loadOutlook(root, p, isCurrent);

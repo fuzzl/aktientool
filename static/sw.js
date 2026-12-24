@@ -13,7 +13,7 @@ const FILES = [
     "alarms", "api", "app", "broker", "browse", "calendar", "callput", "charts", "checklist", "compare", "csv",
     "daten", "depot", "derivlist", "derivmodel", "derivtable", "format", "glossary", "hebel", "home", "keys",
     "lexicon", "mobile", "mode", "nav", "optionmath", "outlook", "pagetours", "profile", "pwa", "recent", "rows",
-    "savedfilters", "scorecheck", "screener", "search", "store", "toast", "traderepublic", "trusts", "tutorial", "watch",
+    "savedfilters", "scorecheck", "screener", "search", "store", "toast", "traderepublic", "trusts", "tutorial", "verlauf", "watch",
     "watchgroups", "watchimport", "world",
   ].map((n) => `/static/js/${n}.js`),
 ];

@@ -6,13 +6,14 @@ import { csvNum, downloadCsv, parseCsv, today } from "./csv.js";
 import * as F from "./format.js";
 import { term } from "./glossary.js";
 import { isBasic, isLean } from "./mode.js";
-import { stockRow, tableToggle } from "./rows.js";
+import { avatar, changePill, stockRow, tableToggle } from "./rows.js";
 import { attachSearch } from "./search.js";
 import { toast } from "./toast.js";
 import { ISIN_RE, isTradeRepublic, parseTradeRepublic } from "./traderepublic.js";
 
 const esc = F.escapeHtml;
 const MONTHS = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
+const RING = [["sym", "Aktien"], ["country", "Land"], ["sector", "Sektor"], ["ccy", "Währung"]];
 const STRATEGIES = [["earnings_growth", "Gewinnwachstum"], ["dividend_growth", "Dividendenwachstum"], ["dividend_income", "Dividendenertrag"]];
 
 export async function renderDepot(root, params, isCurrent) {
@@ -20,7 +21,13 @@ export async function renderDepot(root, params, isCurrent) {
   const preset = params.get("neu") || "";
   root.innerHTML = `
     <div class="page-head"><h1>Depot</h1>
-      <button type="button" class="btn primary lean-only" id="d-add" aria-expanded="${Boolean(preset)}" aria-controls="d-card">＋ Kauf</button></div>
+      <span class="head-actions lean-only"><button type="button" class="btn primary" id="d-add" aria-expanded="${Boolean(preset)}" aria-controls="d-card">＋ Kauf</button>
+        <button type="button" class="btn round" id="d-more" aria-haspopup="menu" aria-expanded="false" aria-label="Weitere Funktionen">⋯</button></span>
+      <div class="pop-menu lean-only" id="d-menu" role="menu" hidden>
+        <button type="button" role="menuitem" data-view="kaeufe">Käufe bearbeiten</button>
+        <button type="button" role="menuitem" data-view="import">Aus CSV übernehmen</button>
+        <button type="button" role="menuitem" data-view="info">Woher die Zahlen kommen</button>
+      </div></div>
     <p class="secondary" style="max-width:860px;margin-top:6px">Erfassen Sie Ihre Käufe mit Stückzahl und Kaufkurs in Euro (so, wie er in der
       Abrechnung Ihrer Bank steht). Das Tool zeigt Wert und Gewinn in Euro, die erwarteten Dividenden nach Quellen- und Abgeltungsteuer und
       wie sich das Depot auf Länder, Sektoren und Währungen verteilt. Die Daten bleiben in diesem Browser (sichern unter <a href="#/daten">Meine Daten</a>).</p>
@@ -37,7 +44,9 @@ export async function renderDepot(root, params, isCurrent) {
         <span class="muted" id="d-msg" style="font-size:13px"></span>
       </form>
     </div>
-    <div id="depot-body" style="margin-top:12px"><div class="loading-block"><div class="spinner"></div>Lade Depot …</div></div>`;
+    <div class="segmented wide lean-only" id="d-tabs" role="group" aria-label="Bereich"><button type="button" data-view="wert" aria-pressed="true">Übersicht</button><button type="button" data-view="dividenden" aria-pressed="false">Dividenden</button></div>
+    <button type="button" class="back-btn lean-only" id="d-back" data-view="wert" hidden>‹ Depot</button>
+    <div id="depot-body" data-view="wert" style="margin-top:12px"><div class="loading-block"><div class="spinner"></div>Lade Depot …</div></div>`;
   const $ = (s) => root.querySelector(s);
   // Auswahl aus der Suche übernimmt nur den Ticker, statt das Profil zu öffnen
   attachSearch($("#d-symbol"), $("#d-results"), (sym) => { $("#d-symbol").value = sym; $("#d-shares").focus(); });
@@ -71,6 +80,26 @@ export async function renderDepot(root, params, isCurrent) {
   });
 
   const body = $("#depot-body");
+  // Handy: Das Depot zeigt immer nur einen Bereich (data-v in paintBody, Auswahl in app.css); am Laptop steht alles untereinander
+  function showView(view) {
+    body.dataset.view = view;
+    const side = !["wert", "dividenden"].includes(view);
+    $("#d-tabs").hidden = side;
+    $("#d-back").hidden = !side;
+    $("#d-tabs").querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.view === view)));
+    const box = view === "import" ? body.querySelector("#import-box") : view === "kaeufe" ? body.querySelector("#lots-box") : null;
+    if (box) box.open = true;
+    showForm(false);
+    window.scrollTo(0, 0);
+  }
+  const menu = (on) => { $("#d-menu").hidden = !on; $("#d-more").setAttribute("aria-expanded", String(on)); };
+  root.querySelectorAll("#d-menu [data-view], #d-tabs [data-view], #d-back").forEach((b) => b.addEventListener("click", () => { menu(false); showView(b.dataset.view); }));
+  $("#d-more").addEventListener("click", (e) => { e.stopPropagation(); menu($("#d-menu").hidden); });
+  const outside = (e) => {
+    if (!isCurrent()) { document.removeEventListener("click", outside); return; }
+    if (!$("#d-menu").hidden && !e.target.closest("#d-menu")) menu(false);
+  };
+  document.addEventListener("click", outside);
   let token = 0;
   let lots = [];
   const rows = new Map(); // Kennzahlen je Ticker (bleiben bei Änderungen an den Käufen erhalten)
@@ -90,6 +119,7 @@ export async function renderDepot(root, params, isCurrent) {
     if (!missing.length) { paint(); return; }
     if (!body.querySelector(".grid.tiles")) body.innerHTML = '<div class="loading-block"><div class="spinner"></div>Lade Kurse und Kennzahlen …</div>';
     try { for (const q of await api.quotes(missing)) live.set(q.symbol, q); } catch (e) { /* ohne Live-Kurse: Kurse aus dem Profil */ }
+    if (alive() && isLean() && live.size) paint(); // Handy: Wert und Positionen sofort, Kennzahlen kommen nach
     const paintLater = debounce(() => alive() && paint(), 200);
     await loadSummaries(missing, (sym, r) => { rows.set(sym, r); paintLater(); }, alive);
     if (!alive()) return;
@@ -105,7 +135,7 @@ export async function renderDepot(root, params, isCurrent) {
   }
   function paintBody() {
     if (!lots.length) {
-      body.innerHTML = `<div class="card"><p class="muted">Noch keine Positionen. Erfassen Sie oben Ihren ersten Kauf<span class="lean-only"> über „＋ Kauf“</span>, öffnen Sie ein Aktienprofil
+      body.innerHTML = `<div class="card" data-v="wert dividenden"><p class="muted">Noch keine Positionen. Erfassen Sie oben Ihren ersten Kauf<span class="lean-only"> über „＋ Kauf“</span>, öffnen Sie ein Aktienprofil
         und klicken Sie auf „＋ Depot“ oder übernehmen Sie Ihre Käufe aus einer Tabelle.</p></div>${importBox()}`;
       return;
     }
@@ -169,38 +199,117 @@ export async function renderDepot(root, params, isCurrent) {
     const signed = (x) => (F.isNum(x) ? `${x >= 0 ? "+" : "−"}${F.big(Math.abs(x), "€")}` : "–");
     const line = (label, x, base) => `<div><dt>${label}</dt><dd class="${(x ?? 0) >= 0 ? "good" : "bad"}">${signed(x)}${F.isNum(x) && base ? ` (${F.signedPct(x / base, 1)})` : ""}</dd></div>`;
     body.innerHTML = `
-      <section class="card lean-only">
-        <div class="dash-big">${F.big(total, "€")}</div>
-        <dl class="dash-list">${line("heute", day, total != null && day != null ? total - day : null)}${line("seit Kauf", pl, cost)}
-          <div><dt>Dividenden netto p. a.</dt><dd>${F.big(divNet, "€")}</dd></div></dl>
+      <section class="card lean-only" data-v="wert">
+        <div class="ring-box"><div class="ring" id="ch-ring" role="img" aria-label="Verteilung des Depots"></div>
+          <div class="ring-mid"><small>Depotwert</small><b>${F.big(total, "€")}</b>${changePill(cost ? pl / cost : null)}</div></div>
+        <dl class="dash-list">${line("heute", day, total != null && day != null ? total - day : null)}${line("seit Kauf", pl, cost)}</dl>
+        <div class="segmented wide" id="ring-seg" role="group" aria-label="Verteilung nach">${RING.map(([k, l]) => `<button type="button" data-ring="${k}" aria-pressed="${k === ringKey}">${l}</button>`).join("")}</div>
+        <div id="ring-list"></div>
+      </section>
+      <section class="card lean-only" data-v="wert">
+        <h2>Positionen</h2>
         <div class="srows lean-list">${sorted.map((p) => stockRow({ symbol: p.sym, name: p.d?.name || p.q?.name,
-          sub: `${shareFmt(p.shares)} Stück${total && p.valueEur != null ? ` · ${F.pct(p.valueEur / total, 0)}` : ""}`,
+          color: colorOf(p.sym), share: total && p.valueEur != null ? p.valueEur / total : null,
+          sub: `${shareFmt(p.shares)} Stück${total && p.valueEur != null ? ` · ${F.pct(p.valueEur / total, p.valueEur / total < 0.1 ? 1 : 0)}` : ""}`,
           value: F.big(p.valueEur, "€"), change: p.valueEur != null && p.cost ? p.valueEur / p.cost - 1 : null })).join("")}</div>
         <p class="muted dash-note lean-list">Prozent je Aktie: seit Kauf</p>
         ${tableToggle()}
       </section>
+      ${dividendView(positions, total, cost, divNet)}
       <div class="grid tiles lean-hide">${tiles}</div>
-      <div class="card table-scroll lean-table" style="margin-top:12px;padding:8px 8px 4px">
+      <div class="card table-scroll lean-table" data-v="wert" style="margin-top:12px;padding:8px 8px 4px">
         <table class="data screener"><thead><tr><th>Aktie</th><th>Stück</th><th>Ø Kaufkurs</th><th>Kurs</th><th>Wert</th><th>Anteil</th><th>G/V</th>
           <th>${term("quellensteuer", "Div. netto p. a.")}</th><th>${term("fairer_wert", "vs. fairer Wert")}</th>${basic ? "" : `<th>${term("scorecard", "Scores")}</th>`}</tr></thead>
           <tbody id="pos-rows">${tableRows}</tbody></table>
       </div>
-      <div class="grid two" style="margin-top:12px">
+      <div class="grid two" data-v="dividenden" style="margin-top:12px">
         <div class="card"><div class="chart-title"><h3>Dividenden nach Monaten (netto, erwartet)</h3><span class="muted lean-hide">in €, nach den Ex-Tagen der letzten 12 Monate (Zahlung meist wenige Wochen danach)</span></div><div class="chart small" id="ch-months"></div></div>
-        <div class="card"><div class="chart-title"><h3>Aufteilung</h3>
+        <div class="card lean-hide"><div class="chart-title"><h3>Aufteilung</h3>
           <div class="segmented" id="alloc-seg" role="group" aria-label="Aufteilung nach"><button type="button" data-k="country" aria-pressed="true">Land</button><button type="button" data-k="sector" aria-pressed="false">Sektor</button><button type="button" data-k="ccy" aria-pressed="false">Währung</button></div></div>
           <div class="chart small" id="ch-alloc"></div></div>
       </div>
-      <details class="table-view card" id="lots-box" style="margin-top:12px" ${lotsOpen ? "open" : ""}><summary>Alle Käufe (${lots.length}) – bearbeiten, löschen, als CSV sichern</summary>
+      <details class="table-view card" id="lots-box" data-v="kaeufe" style="margin-top:12px" ${lotsOpen ? "open" : ""}><summary>Alle Käufe (${lots.length}) – bearbeiten, löschen, als CSV sichern</summary>
         <div class="toolbar" style="margin:10px 0 4px"><span class="muted" style="font-size:13px">Tippfehler korrigieren Sie mit „bearbeiten“; gelöschte Käufe lassen sich in der Meldung zurückholen.</span>
           <span class="spacer"></span><button class="btn small" type="button" id="lots-csv" title="Alle Käufe als CSV-Datei; lässt sich unten wieder importieren">Als CSV sichern</button></div>
         <div class="table-wrap"><table class="data"><thead><tr><th>Aktie</th><th>Datum</th><th>Stück</th><th>Kaufkurs</th><th style="text-align:left">Notiz</th><th></th></tr></thead>
         <tbody>${lotRows}</tbody></table></div></details>
       ${importBox()}
-      <p class="muted" style="font-size:13px;margin-top:10px">Kurse: Yahoo Finance (verzögert), Umrechnung in Euro zum aktuellen Wechselkurs; die Veränderung heute enthält die Bewegung des Wechselkurses. Dividenden: Zahlungen der
+      <p class="muted" data-v="info" style="font-size:13px;margin-top:10px">Kurse: Yahoo Finance (verzögert), Umrechnung in Euro zum aktuellen Wechselkurs; die Veränderung heute enthält die Bewegung des Wechselkurses. Dividenden: Zahlungen der
         letzten 12 Monate, fortgeschrieben; Steuern laut quellensteuer.json (ohne Kirchensteuer und Sparerpauschbetrag).</p>`;
     charts(body, positions, total);
+    if (isLean()) ring(sorted, total);
     body.querySelector(`tr[data-lot="${CSS.escape(editing || "")}"] [data-f="shares"]`)?.select();
+  }
+
+  // ---- Handy: Ring mit der Verteilung. Bis zu sieben Farben in fester Reihenfolge, der Rest grau als „Weitere“
+  let ringKey = "sym";
+  const paletteFor = (n) => (n <= 7 ? n : 6);
+  const slot = (i, n) => (i < paletteFor(n) ? `var(--series-${i + 1})` : "var(--text-muted)");
+  function colorOf(sym) {
+    const list = shown.filter((p) => p.valueEur != null);
+    const i = list.findIndex((p) => p.sym === sym);
+    return i < 0 ? "var(--text-muted)" : slot(i, list.length);
+  }
+  function ring(sorted, total) {
+    const el = body.querySelector("#ch-ring");
+    if (!el || !total) return;
+    const groups = () => {
+      const m = new Map();
+      for (const p of sorted) {
+        if (p.valueEur == null) continue;
+        const k = ringKey === "sym" ? p.d?.name || p.q?.name || p.sym : ringKey === "ccy" ? p.ccy || "?" : p.d?.[ringKey] || (p.status ? "unbekannt" : "wird geladen");
+        const id = ringKey === "sym" ? p.sym : k;
+        m.set(id, { name: k, value: (m.get(id)?.value || 0) + p.valueEur });
+      }
+      const all = [...m.values()].sort((a, b) => b.value - a.value);
+      const n = paletteFor(all.length);
+      const rest = all.slice(n).reduce((s, g) => s + g.value, 0);
+      return rest ? [...all.slice(0, n), { name: "Weitere", value: rest, rest: true }] : all;
+    };
+    const build = (t) => ({
+      backgroundColor: "transparent", animation: false,
+      tooltip: { ...C.base(t).tooltip, trigger: "item", formatter: (p) => `${esc(p.name)}<br><b>${F.big(p.value, "€")}</b> · ${F.pct(p.value / total, 1)}` },
+      series: [{ type: "pie", radius: ["80%", "97%"], label: { show: false }, emphasis: { scale: false },
+        itemStyle: { borderColor: t.surface, borderWidth: 2, borderRadius: 4 },
+        data: groups().map((g, i) => ({ name: g.name, value: g.value, itemStyle: { color: g.rest ? t.muted : t.series[i] } })) }],
+    });
+    const list = () => {
+      // nach Aktien übernehmen die Positionen darunter die Legende (gleiche Farben)
+      body.querySelector("#ring-list").innerHTML = ringKey === "sym" ? "" : `<ul class="ring-list">${groups().map((g, i) => `<li>
+        <span>${esc(g.name)}</span><b>${F.pct(g.value / total, 1)}</b><i class="share-bar" style="--w:${(g.value / total * 100).toFixed(1)}%;--c:${g.rest ? "var(--text-muted)" : `var(--series-${i + 1})`}"></i></li>`).join("")}</ul>`;
+    };
+    const chart = C.mount(el, build);
+    list();
+    body.querySelector("#ring-seg").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-ring]");
+      if (!b) return;
+      ringKey = b.dataset.ring;
+      body.querySelectorAll("[data-ring]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+      chart.update();
+      list();
+    });
+  }
+
+  // ---- Handy: Dividenden mit den nächsten Zahlungen. Beträge geschätzt aus den Zahlungen der letzten 12 Monate
+  function dividendView(positions, total, cost, divNet) {
+    const now = new Date().toLocaleDateString("sv-SE");
+    const name = (p) => p.d?.name || p.q?.name || p.sym;
+    const payers = positions.filter((p) => p.divNetEur > 0).sort((a, b) => b.divNetEur - a.divNetEur);
+    const next = positions.map((p) => ({ p, day: [p.q?.dividend_date, p.d?.dividend_pay_date].filter((d) => d >= now).sort()[0] }))
+      .filter((x) => x.day).sort((a, b) => a.day.localeCompare(b.day));
+    const row = (p, sub, value, small) => `<a class="srow" href="#/aktie/${encodeURIComponent(p.sym)}">${avatar(p.sym, name(p), colorOf(p.sym))}
+      <span class="srow-main"><b>${esc(name(p))}</b><small>${sub}</small></span><span class="srow-val"><b>${value}</b><small>${small}</small></span></a>`;
+    const kpi = (label, value) => `<div class="tile"><div class="label">${label}</div><div class="value">${value}</div></div>`;
+    const loading = positions.some((p) => !p.status);
+    return `<div class="grid tiles lean-only" data-v="dividenden">
+        ${kpi("Netto pro Jahr", F.big(divNet, "€"))}${kpi("Ø pro Monat", F.big(divNet == null ? null : divNet / 12, "€"))}
+        ${kpi("Rendite netto", F.pct(total ? divNet / total : null, 2))}${kpi("Auf Kaufwert", F.pct(cost ? divNet / cost : null, 2))}</div>
+      <section class="card lean-only" data-v="dividenden"><h2>Nächste Zahlungen</h2>
+        ${next.length ? `<div class="srows">${next.map(({ p, day }) => row(p, F.date(day),
+          p.divNetEur > 0 && p.d?.div_payment_months?.length ? `ca. ${F.money(p.divNetEur / p.d.div_payment_months.length, "€")}` : "–", "netto")).join("")}</div>`
+          : `<p class="muted">${loading ? "Lade Dividenden …" : "Zurzeit ist kein Zahltag angekündigt. Wann üblicherweise etwas kommt, zeigt das Diagramm unten."}</p>`}</section>
+      ${payers.length ? `<section class="card lean-only" data-v="dividenden"><h2>Pro Jahr je Aktie</h2><div class="srows">${payers.map((p) => row(p,
+        p.valueEur ? `${F.pct(p.divNetEur / p.valueEur, 2)} netto` : "", F.money(p.divNetEur, "€"), divNet ? `${F.pct(p.divNetEur / divNet, 0)} der Summe` : "")).join("")}</div></section>` : ""}`;
   }
 
   // ---- Käufe: Zeile, Bearbeiten-Zeile, Speichern, Löschen mit „Rückgängig“
@@ -252,7 +361,7 @@ export async function renderDepot(root, params, isCurrent) {
     toast(`${F.int(out.length)} Käufe als CSV gespeichert (Ordner „Downloads“).`, { kind: "good" });
   }
   function importBox() {
-    return `<details class="card import-box" id="import-box" style="margin-top:12px" ${importOpen ? "open" : ""}><summary>Käufe aus Trade Republic oder einer Tabelle übernehmen (CSV)</summary>
+    return `<details class="card import-box" id="import-box" data-v="import${lots.length ? "" : " wert"}" style="margin-top:12px" ${importOpen ? "open" : ""}><summary>Käufe aus Trade Republic oder einer Tabelle übernehmen (CSV)</summary>
       <p class="secondary" style="font-size:14px;margin:10px 0 0"><b>Trade Republic:</b> den Transaktionsexport unverändert als Datei wählen. Verkäufe werden
         abgezogen, Kartenzahlungen, Zinsen und Dividenden übersprungen.</p>
       <p class="secondary" style="font-size:14px;margin:10px 0 8px"><b>Eigene Tabelle:</b> eine Zeile je Kauf: <b>Ticker oder ISIN; Stück; Kaufkurs in €; Datum; Notiz</b> – Datum und Notiz
@@ -381,6 +490,7 @@ export async function renderDepot(root, params, isCurrent) {
       importText = "";
       const added = lots.filter((l) => !before.has(l.id)).map((l) => l.id);
       importOpen = false;
+      showView("wert");
       toast(`${F.int(added.length)} ${added.length === 1 ? "Kauf" : "Käufe"} übernommen.`, {
         kind: "good", action: "Rückgängig",
         onAction: async () => { for (const id of added) lots = await api.depotRemove(id); if (isCurrent()) paint(); },

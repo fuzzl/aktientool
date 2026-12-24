@@ -53,6 +53,10 @@ App importieren. Alarme prüft auch die App nur, solange sie geöffnet ist, und 
 und Watchlist zeigen Aktien als einfache Zeilen („Alle Kennzahlen als Tabelle“ schaltet um), das Kaufformular öffnet sich über „＋ Kauf“,
 Filter und Gruppen der Watchlist über einen Knopf, das Aktienprofil ist in Tabs geteilt, Erklärtexte stehen hinter „?“. Ohne eigene
 Wahl gilt auf dem Handy die Basis-Ansicht. Während der Touren erscheint die volle Ansicht.
+
+Aussehen dort wie eine iOS-App (eigene Farben unter `:root[data-lean]`). Der Start zeigt die Wertkurve des Depots: Der Server
+liefert unter `/api/verlauf` nur Kursverläufe in Euro, die Rechnung mit Käufen und Stückzahlen läuft im Browser (`verlauf.js`).
+Ganz verkaufte Aktien fehlen in der Kurve, weil das Depot nur offene Käufe kennt.
 In der Weltauswahl steht je Aktie eine Zeile mit Score und dem Wert, nach dem sortiert ist; Filter, Status und die volle
 Tabelle mit Mehrfachauswahl und CSV liegen hinter „Filter“, „?“ und „Alle Kennzahlen als Tabelle“.
 

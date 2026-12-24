@@ -4,9 +4,11 @@ import { trackBrowse } from "./browse.js";
 import { NOT_TR_TAG } from "./broker.js";
 import * as F from "./format.js";
 import { term } from "./glossary.js";
-import { isBasic } from "./mode.js";
+import { isBasic, isLean } from "./mode.js";
 import { clearRecent, recent } from "./recent.js";
-import { stockRow } from "./rows.js";
+import * as C from "./charts.js";
+import { changePill, stockRow } from "./rows.js";
+import { depotSeries, RANGES, rangeOf } from "./verlauf.js";
 import { savedFilters, savedHref } from "./savedfilters.js";
 import { attachSearch } from "./search.js";
 import { tutorialProgress } from "./tutorial.js";
@@ -62,11 +64,13 @@ export async function renderHome(root, isCurrent) {
       <div class="preset-row" style="margin-top:0"><a class="btn primary" href="#/tutorial">${tut.done ? "Weitermachen" : "Tutorial starten"}</a>
         ${tut.done ? '<a class="btn" href="#/tutorial?neu=1">Von vorn beginnen</a>' : ""}</div>
     </section>` : ""}
+    <h1 class="lean-only">Übersicht</h1>
     <div class="grid three dash" style="margin-top:16px">
       <section class="card" id="h-depot"><div class="chart-title"><h2>Depot</h2><a href="#/depot">Öffnen →</a></div>${loadingLine("Lade Kurse …")}</section>
       <section class="card" id="h-alerts"><div class="chart-title"><h2>Alarme</h2><a href="#/alarme">Alle Alarme →</a></div>${loadingLine("Lade …")}</section>
       <section class="card" id="h-dates"><div class="chart-title"><h2>Nächste Termine</h2><a href="#/termine">Alle Termine →</a></div>${loadingLine("Lade …")}</section>
     </div>
+    <section class="card lean-only" id="h-movers" hidden></section>
     <section class="card" id="h-watch" style="margin-top:12px">
       <div class="chart-title"><h2>Watchlist</h2><a href="#/watchlist"><span class="lean-hide">Mit allen Kennzahlen öffnen</span><span class="lean-only">Alle</span> →</a></div>
       <div id="h-watch-body">${loadingLine("Lade Kurse …")}</div>
@@ -123,9 +127,86 @@ export async function renderHome(root, isCurrent) {
   ]);
   if (!isCurrent()) return;
   const live = new Map(quotes.map((q) => [q.symbol, q]));
-  paintDepot($("#h-depot"), lots, live, worldRows);
+  const movers = paintDepot($("#h-depot"), lots, live, worldRows);
+  if (isLean() && lots.length) {
+    paintMovers($("#h-movers"), movers);
+    paintCurve($("#h-curve"), lots, live, isCurrent);
+  }
   paintDates($("#h-dates"), symbols, live, worldRows, new Set(depotSyms));
   paintWatch($("#h-watch-body"), [...watch], live, worldRows);
+}
+
+// ---------------------------------------------------------------- Handy: Wertkurve des Depots mit Zeiträumen
+const RANGE_KEY = "handyZeitraum";
+const RANGE_TEXT = { "1W": "in 1 Woche", "1M": "in 1 Monat", "6M": "in 6 Monaten", "1J": "in 1 Jahr", Max: "seit Kauf" };
+async function paintCurve(box, lots, live, isCurrent) {
+  const seg = (range) => `<div class="segmented range-seg" role="group" aria-label="Zeitraum">${RANGES.map(([k]) =>
+    `<button type="button" data-range="${k}" aria-pressed="${k === range}">${k}</button>`).join("")}</div>`;
+  let range = "1J";
+  try { if (RANGE_TEXT[localStorage.getItem(RANGE_KEY)]) range = localStorage.getItem(RANGE_KEY); } catch (e) { /* nur Komfort */ }
+  let history;
+  try { history = await api.priceHistory([...new Set(lots.map((l) => l.symbol))].slice(0, QUOTES_MAX)); } catch (e) {
+    if (isCurrent()) box.innerHTML = '<p class="muted dash-note">Der Verlauf ist gerade nicht verfügbar.</p>';
+    return;
+  }
+  if (!isCurrent()) return;
+  const eur = (l) => (l.currency === "EUR" ? 1 : live.get(l.symbol)?.eur_rate ?? 1);
+  const prices = new Map([...live].filter(([, q]) => q.currency === "EUR" && F.isNum(q.price)).map(([s, q]) => [s, q.price]));
+  const { points, missing } = depotSeries(lots.map((l) => ({ symbol: l.symbol, shares: l.shares, cost: l.shares * l.price * eur(l), date: l.date })), history, prices);
+  if (points.length < 2) {
+    box.innerHTML = '<p class="muted dash-note">Für die Kurve gibt es noch keine Kursverläufe.</p>';
+    return;
+  }
+  box.innerHTML = `<p class="curve-sum" id="h-gain" aria-live="polite"></p><div class="curve" id="h-chart" role="img"></div>
+    ${seg(range)}
+    <p class="curve-key"><span class="k-line">Wert</span><span class="k-dash">Kaufwert</span></p>
+    <p class="muted dash-note">Nur Aktien, die Sie noch haben; ohne Dividenden${missing.length ? `. Ohne Verlauf: ${esc(missing.join(", "))}` : ""}</p>`;
+  const cut = () => rangeOf(points, RANGES.find(([k]) => k === range)[1]);
+  const build = (t) => {
+    const pts = cut().points;
+    const at = (i) => pts.map((p) => [Date.parse(`${p[0]}T12:00:00`), Math.round(p[i] * 100) / 100]);
+    const span = pts.length > 1 ? (at(1).at(-1)[0] - at(1)[0][0]) / 86400000 : 0;
+    const axis = C.timeAxis(t, span / 365);
+    const short = (v) => new Date(v).toLocaleDateString("de-DE", { day: "numeric", month: "short" });
+    return {
+      ...C.base(t), legend: { show: false }, grid: { left: 18, right: 2, top: 10, bottom: 2, containLabel: true },
+      tooltip: { ...C.base(t).tooltip, formatter: C.timeTooltip((v) => F.money(v, "€")) },
+      xAxis: { ...axis, axisLine: { show: false }, splitNumber: 3, axisLabel: { ...axis.axisLabel, alignMinLabel: "left", alignMaxLabel: "right", ...(span < 100 ? { formatter: short } : {}) } },
+      yAxis: C.valueAxis(t, { position: "right", splitNumber: 3 }),
+      series: [
+        C.line("Wert", at(1), t.series[0], { areaStyle: { opacity: 0.1, color: t.series[0] } }),
+        C.line("Kaufwert", at(2), t.muted, { step: "end", lineStyle: { width: 1.5, type: "dashed", color: t.muted } }),
+      ],
+    };
+  };
+  const sum = () => {
+    const { gain, pct } = cut();
+    box.querySelector("#h-gain").innerHTML = `${changePill(pct)} <span>${gain >= 0 ? "+" : "−"}${F.big(Math.abs(gain), "€")} ${RANGE_TEXT[range]}</span>`;
+    box.querySelector("#h-chart").setAttribute("aria-label", `Wertentwicklung des Depots ${RANGE_TEXT[range]}: ${F.signedPct(pct, 1)}`);
+  };
+  sum();
+  const chart = C.mount(box.querySelector("#h-chart"), build);
+  box.querySelector(".range-seg").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-range]");
+    if (!b) return;
+    range = b.dataset.range;
+    try { localStorage.setItem(RANGE_KEY, range); } catch (err) { /* nur Komfort */ }
+    box.querySelectorAll("[data-range]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+    sum();
+    chart.update();
+  });
+}
+
+// ---------------------------------------------------------------- Handy: größte Gewinner und Verlierer des Tages im Depot
+function paintMovers(card, movers) {
+  const list = movers.filter((m) => F.isNum(m.change) && Math.abs(m.change) >= 0.0005).sort((a, b) => b.change - a.change);
+  const up = list.filter((m) => m.change > 0).slice(0, 3);
+  const down = list.filter((m) => m.change < 0).slice(-3).reverse();
+  if (!list.length) return;
+  const rows = (title, items) => (items.length ? `<p class="dash-sub">${title}</p><div class="srows">${items.map((m) => stockRow({ symbol: m.sym, name: m.name,
+    sub: `${m.dayEur >= 0 ? "+" : "−"}${F.money(Math.abs(m.dayEur), "€")} im Depot`, value: F.money(m.price, "€"), change: m.change })).join("")}</div>` : "");
+  card.innerHTML = `<div class="chart-title"><h2>Heute im Depot</h2><a href="#/depot">Alle →</a></div>${rows("Gewinner", up)}${rows("Verlierer", down)}`;
+  card.hidden = false;
 }
 
 // ---------------------------------------------------------------- Depot: Wert, Veränderung heute und seit Kauf
@@ -134,7 +215,7 @@ function paintDepot(card, lots, live, worldRows) {
   if (!lots.length) {
     body.outerHTML = `<div class="dash-empty"><p class="muted">Noch keine Positionen. Erfassen Sie Ihre Käufe, dann sehen Sie hier jeden Tag
       Wert und Veränderung in Euro.</p><a class="btn primary" href="#/depot">Ersten Kauf erfassen</a></div>`;
-    return;
+    return [];
   }
   const bySym = new Map();
   for (const l of lots) {
@@ -154,7 +235,7 @@ function paintDepot(card, lots, live, worldRows) {
     cost += p.lots.reduce((s, l) => s + l.shares * l.price * (l.currency === "EUR" ? 1 : q.eur_rate ?? 1), 0);
     const dayEur = F.isNum(q.change) ? v - v / (1 + q.change) : 0;
     day += dayEur;
-    movers.push({ value: v, shares: p.shares, sym: p.sym, name: worldRows[p.sym]?.name || q.name || p.sym, change: q.change, dayEur });
+    movers.push({ price: q.price, value: v, shares: p.shares, sym: p.sym, name: worldRows[p.sym]?.name || q.name || p.sym, change: q.change, dayEur });
   }
   const dayPct = value - day ? day / (value - day) : null;
   const pl = value - cost;
@@ -162,16 +243,17 @@ function paintDepot(card, lots, live, worldRows) {
   const top = movers.filter((m) => F.isNum(m.change)).sort((a, b) => Math.abs(b.dayEur) - Math.abs(a.dayEur)).slice(0, 3);
   body.outerHTML = `
     <div class="dash-big">${F.big(value, "€")}</div>
-    <dl class="dash-list">
+    <p class="day-line lean-only">${changePill(dayPct)} <span>${signedMoney(day)} heute</span></p>
+    <dl class="dash-list lean-hide">
       <div><dt>heute</dt><dd class="${day >= 0 ? "good" : "bad"}">${signedMoney(day)} (${F.signedPct(dayPct, 1)})</dd></div>
       <div><dt>seit Kauf</dt><dd class="${pl >= 0 ? "good" : "bad"}">${signedMoney(pl)} (${F.signedPct(cost ? pl / cost : null, 1)})</dd></div>
     </dl>
-    <div class="srows lean-only">${[...movers].sort((a, b) => b.value - a.value).slice(0, 5).map((m) => stockRow({ symbol: m.sym, name: m.name,
-      sub: `${F.num(m.shares, m.shares % 1 ? 3 : 0)} Stück`, value: F.big(m.value, "€"), change: m.change })).join("")}</div>
+    <div class="lean-only" id="h-curve"><div class="curve curve-wait"></div></div>
     ${top.length ? `<p class="dash-sub lean-hide">Größte Bewegungen heute</p><ul class="dash-rows lean-hide">${top.map((m) => `<li>
       <a href="#/aktie/${encodeURIComponent(m.sym)}">${esc(m.name)}</a>
       <span class="${m.change >= 0 ? "good" : "bad"}">${F.signedPct(m.change, 1)}</span></li>`).join("")}</ul>` : ""}
     <p class="muted dash-note">${bySym.size} ${bySym.size === 1 ? "Position" : "Positionen"}${missing ? `, ${missing} ohne aktuellen Kurs` : ""} · Kurse von Yahoo, verzögert</p>`;
+  return movers;
 }
 
 // ---------------------------------------------------------------- Alarme: ausgelöste zuerst, ungesehene markiert
