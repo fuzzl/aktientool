@@ -1502,3 +1502,18 @@ html[data-lean] { overscroll-behavior-y: contain; }
 .intro-dots { display: flex; justify-content: center; gap: 8px; margin-top: 6px; }
 .intro-dots i { width: 8px; height: 8px; border-radius: 50%; background: var(--grid); }
 .intro-dots i.on { background: var(--accent); }
+
+/* Handy: Stand des Exports von Trade Republic */
+.sync-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.sync-row small { display: block; margin-top: 2px; font-size: 13px; color: var(--text-secondary); }
+.sync.old .sync-row small::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--series-2); }
+.sync-row .btn { position: relative; flex: none; cursor: pointer; }
+.file-input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font-size: 0; }
+.sync-row .btn:focus-within { outline: 2px solid var(--series-1); outline-offset: 2px; }
+.steps { margin: 8px 0 0; padding-left: 20px; font-size: 14px; line-height: 1.5; color: var(--text-secondary); }
+.steps li + li { margin-top: 4px; }
+.direct-only { display: none; }
+[data-lean] [data-direct] .direct-only { display: block; }
+[data-lean] [data-direct] .import-box > :not(.direct-only, .toolbar) { display: none; }
+[data-lean] [data-direct] .import-box .toolbar { flex-direction: column-reverse; align-items: stretch; gap: 10px; }
+[data-lean] [data-direct] .import-box .toolbar > .btn { justify-content: center; text-align: center; }

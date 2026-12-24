@@ -1,5 +1,6 @@
 // Depot: Positionen erfassen, Wert und Gewinn in Euro, Dividenden nach Steuern, Aufteilung nach Land/Sektor/Währung
 import { api, loadSummaries } from "./api.js";
+import { isOld, markStanding, resetStanding, standing, STEPS } from "./abgleich.js";
 import { trackBrowse } from "./browse.js";
 import { NOTE, replay, totals } from "./buchungen.js";
 import * as C from "./charts.js";
@@ -88,6 +89,7 @@ export async function renderDepot(root, params, isCurrent) {
   // Handy: Das Depot zeigt immer nur einen Bereich (data-v in paintBody, Auswahl in app.css); am Laptop steht alles untereinander
   function showView(view) {
     body.dataset.view = view;
+    delete body.dataset.direct;
     const side = !["wert", "dividenden"].includes(view);
     $("#d-tabs").hidden = side;
     $("#d-back").hidden = !side;
@@ -118,6 +120,7 @@ export async function renderDepot(root, params, isCurrent) {
   const world = new Map(); // Land und Sektor laut Weltauswahl, bis die Kennzahlen da sind
   let lotsOpen = false; // „Alle Käufe“ aufgeklappt
   let importOpen = false;
+  let fileMade = 0; // Änderungszeit der gewählten Datei
   let editing = null; // Id des Kaufs, der gerade bearbeitet wird
   let shown = []; // Positionen in der angezeigten Reihenfolge (zum Blättern im Profil)
 
@@ -153,7 +156,7 @@ export async function renderDepot(root, params, isCurrent) {
   function paintBody() {
     if (!lots.length) {
       body.innerHTML = `<div class="card" data-v="wert dividenden"><p class="muted">Noch keine Positionen. Erfassen Sie oben Ihren ersten Kauf<span class="lean-only"> über „＋ Kauf“</span>, öffnen Sie ein Aktienprofil
-        und klicken Sie auf „＋ Depot“ oder übernehmen Sie Ihre Käufe aus einer Tabelle.</p></div>${receivedView()}${salesView()}${importBox()}`;
+        und klicken Sie auf „＋ Depot“ oder übernehmen Sie Ihre Käufe aus einer Tabelle.</p></div>${syncRow()}${receivedView()}${salesView()}${importBox()}`;
       return;
     }
     const symbols = [...new Set(lots.map((l) => l.symbol))];
@@ -221,6 +224,7 @@ export async function renderDepot(root, params, isCurrent) {
     const listed = [...sorted].sort((a, b) => (by === "name" ? nameOf(a).localeCompare(nameOf(b), "de") : (keyOf(b) ?? -Infinity) - (keyOf(a) ?? -Infinity) || 0));
     const line = (label, x, base) => `<div><dt>${label}</dt><dd class="${(x ?? 0) >= 0 ? "good" : "bad"}">${amt(signed(x))}${F.isNum(x) && base ? ` (${F.signedPct(x / base, 1)})` : ""}</dd></div>`;
     body.innerHTML = `
+      ${syncRow()}
       <section class="card lean-only" data-v="wert">
         <div class="ring-box"><div class="ring" id="ch-ring" role="img" aria-label="Verteilung des Depots"></div>
           <div class="ring-mid"><small>Depotwert</small><b>${amt(F.big(total, "€"))}</b>${changePill(cost ? pl / cost : null)}</div></div>
@@ -344,8 +348,7 @@ export async function renderDepot(root, params, isCurrent) {
   const plus = (x) => `${x >= 0 ? "+" : "−"}${F.money(Math.abs(x), "€")}`;
   function overall(pl) {
     if (!moves.length) {
-      return lots.some((l) => l.note === NOTE) ? `<div class="notice lean-only">Verkäufe und erhaltene Dividenden fehlen noch: Importieren Sie dafür Ihren
-        Trade-Republic-Export einmal neu. <button type="button" class="linklike" data-goto="import">Zum Import</button></div>` : "";
+      return "";
     }
     if (pl == null) return "";
     const t = totals(moves);
@@ -354,6 +357,18 @@ export async function renderDepot(root, params, isCurrent) {
     return `<details class="overall"><summary><span>Insgesamt</span><b class="${all >= 0 ? "good" : "bad"}">${amt(plus(all))}</b></summary>
       <dl class="dash-list">${li("Kursgewinn der Aktien im Depot", pl)}${li("Gewinn aus Verkäufen", t.realized)}${li("Dividenden nach Steuern", t.dividends)}${li("Gebühren und Steuern auf Käufe und Verkäufe", t.costs)}</dl>
       <p class="muted dash-note">Verkäufe, Dividenden, Gebühren und Steuern laut Ihrem Trade-Republic-Export.</p></details>`;
+  }
+  // Stand laut Trade Republic mit direktem Weg zur Dateiauswahl
+  function syncRow() {
+    const s = standing();
+    if (!s && !lots.some((l) => l.note === NOTE)) return "";
+    const old = !s || isOld(s);
+    const day = s && new Date(s.at).toLocaleDateString("sv-SE");
+    const text = !s ? "Verkäufe und Dividenden fehlen noch" : `${s.exact ? "Stand" : "Letzte Buchung"}: ${day === new Date().toLocaleDateString("sv-SE") ? "heute" : F.date(day)}`;
+    return `<section class="card lean-only sync${old ? " old" : ""}" data-v="wert">
+      <div class="sync-row"><span><b>Trade Republic</b><small>${text}</small></span>
+        <label class="btn${old ? " primary" : ""}">Aktualisieren<input type="file" id="tr-file" class="file-input"></label></div>
+      ${old ? `<details class="overall"><summary><span>So geht’s</span></summary>${STEPS}</details>` : ""}</section>`;
   }
   function receivedView() {
     const divs = replay(moves).dividends.filter((d) => d.date).sort((a, b) => b.date.localeCompare(a.date));
@@ -441,8 +456,10 @@ export async function renderDepot(root, params, isCurrent) {
   }
   function importBox() {
     return `<details class="card import-box" id="import-box" data-v="import${lots.length ? "" : " wert"}" style="margin-top:12px" ${importOpen ? "open" : ""}><summary>Käufe aus Trade Republic oder einer Tabelle übernehmen (CSV)</summary>
+      <h2 class="direct-only">Neuer Export aus Trade Republic</h2>
       <p class="secondary" style="font-size:14px;margin:10px 0 0"><b>Trade Republic:</b> den Transaktionsexport unverändert als Datei wählen. Käufe, Verkäufe und
         Dividenden werden übernommen, Kartenzahlungen und Zinsen übersprungen. Später einfach den neuen Export wählen: Es kommt nur dazu, was noch fehlt.</p>
+      <div class="lean-only">${STEPS.replace("<b>Aktualisieren</b>", "<b>Datei wählen</b>")}</div>
       <p class="secondary" style="font-size:14px;margin:10px 0 8px"><b>Eigene Tabelle:</b> eine Zeile je Kauf: <b>Ticker oder ISIN; Stück; Kaufkurs in €; Datum; Notiz</b> – Datum und Notiz
         dürfen fehlen. Getrennt durch Semikolon, Komma oder Tab (aus Excel kopiert); eine Kopfzeile wird erkannt. Datum als 15.03.2024 oder 2024-03-15.</p>
       <textarea id="imp-text" spellcheck="false" placeholder="ALV.DE; 10; 245,50; 15.03.2024; Sparplan&#10;SAP.DE; 5; 180; 2023-01-02"></textarea>
@@ -563,6 +580,7 @@ export async function renderDepot(root, params, isCurrent) {
     if (kept) p.warnings.push(`${n(kept, "früher importierter Kauf steht", "früher importierte Käufe stehen")} nicht in dieser Datei und ${kept === 1 ? "bleibt" : "bleiben"} unverändert. Am besten den Export über den ganzen Zeitraum wählen`);
     p.warnings.push(...moveWarnings(p.tr, plan));
     parsed = { ...p, plan: fresh ? plan : null };
+    if (!fresh && known) markStanding(fileMade, p.tr.moves); // nichts Neues heißt: Das Depot ist auf diesem Stand
     const count = new Set(plan.depot.map((l) => l.symbol)).size;
     show(`${fresh ? `<span class="good">Neu: ${fresh}. Danach ${n(count, "Aktie", "Aktien") || "keine Aktien"} im Depot.</span>` : "<span>Nichts Neues zu übernehmen.</span>"}
       ${info ? `<span class="muted">${info}</span>` : ""}${warnList(p.warnings)}`, Boolean(fresh));
@@ -573,6 +591,7 @@ export async function renderDepot(root, params, isCurrent) {
     try {
       const known = new Set(lots.map((l) => l.id));
       const before = plan ? await api.depotApply(plan) : null;
+      const stand = plan ? markStanding(fileMade, parsed.tr.moves) : null;
       if (!plan) lots = await api.depotImport(items);
       const added = plan ? [] : lots.filter((l) => !known.has(l.id)).map((l) => l.id);
       parsed = { items: [], errors: [], warnings: [] };
@@ -582,7 +601,7 @@ export async function renderDepot(root, params, isCurrent) {
       toast(plan ? "Depot mit Trade Republic abgeglichen." : `${F.int(added.length)} ${added.length === 1 ? "Kauf" : "Käufe"} übernommen.`, {
         kind: "good", action: "Rückgängig",
         onAction: async () => {
-          if (plan) await api.depotUndo(before); else for (const id of added) await api.depotRemove(id);
+          if (plan) { await api.depotUndo(before); resetStanding(stand); } else for (const id of added) await api.depotRemove(id);
           if (isCurrent()) load();
         },
       });
@@ -612,7 +631,7 @@ export async function renderDepot(root, params, isCurrent) {
     if (e.target.id === "lots-box") lotsOpen = e.target.open;
     if (e.target.id === "import-box") importOpen = e.target.open;
   }, true);
-  body.addEventListener("input", (e) => { if (e.target.id === "imp-text") previewImport(); });
+  body.addEventListener("input", (e) => { if (e.target.id === "imp-text") { fileMade = 0; previewImport(); } });
   body.addEventListener("change", async (e) => {
     if (e.target.id === "d-sort") {
       sortBy = e.target.value;
@@ -620,11 +639,15 @@ export async function renderDepot(root, params, isCurrent) {
       paint();
       return;
     }
-    if (e.target.id !== "imp-file" || !e.target.files[0]) return;
+    if (!["imp-file", "tr-file"].includes(e.target.id) || !e.target.files[0]) return;
     // erst lesen, dann das Feld suchen: inzwischen kann sich die Seite neu gezeichnet haben
-    const text = await e.target.files[0].text();
+    const file = e.target.files[0];
+    const direct = e.target.id === "tr-file";
+    const text = await file.text();
+    fileMade = file.lastModified;
     e.target.value = ""; // dieselbe Datei noch einmal wählen können
     if (!isCurrent()) return;
+    if (direct) { showView("import"); body.dataset.direct = ""; } // nur Vorschau und Knopf, ohne die Erklärungen
     body.querySelector("#imp-text").value = text;
     previewImport();
   });

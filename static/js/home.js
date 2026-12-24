@@ -1,4 +1,5 @@
 // Startseite: Übersicht über Depot, Alarme, nächste Termine und Watchlist; darunter die Schnelleinstiege
+import { standing, standingDue, standingLater, STEPS } from "./abgleich.js";
 import { api, getWatchlist } from "./api.js";
 import { trackBrowse } from "./browse.js";
 import { NOT_TR_TAG } from "./broker.js";
@@ -136,7 +137,7 @@ export async function renderHome(root, isCurrent) {
   if (isLean() && !lots.length && !watch.size && !introSeen()) openIntro();
   if (isLean() && lots.length) {
     paintMovers($("#h-movers"), movers);
-    paintBackup($("#h-backup"));
+    if (standingDue()) paintStanding($("#h-backup")); else paintBackup($("#h-backup"));
     paintCurve($("#h-curve"), lots, live, isCurrent);
   }
   paintDates($("#h-dates"), symbols, live, worldRows, new Set(depotSyms));
@@ -236,6 +237,17 @@ async function paintCurve(box, lots, live, isCurrent) {
     sum();
     chart.update();
   });
+}
+
+// ---------------------------------------------------------------- Handy: an einen neuen Export von Trade Republic erinnern
+function paintStanding(card) {
+  const days = Math.floor((Date.now() - standing().at) / 86400000);
+  card.innerHTML = `<h2>Depot aktualisieren</h2>
+    <p class="secondary" style="margin:6px 0 0">Die Daten aus Trade Republic sind ${days} Tage alt. Neue Käufe, Verkäufe und Dividenden kommen mit einem neuen Export dazu.</p>
+    <details class="overall"><summary><span>So geht’s</span></summary>${STEPS.replace("Hier auf", "Im Depot auf")}</details>
+    <div class="preset-row"><a class="btn primary" href="#/depot">Zum Depot</a><button type="button" class="btn" data-later>Später</button></div>`;
+  card.hidden = false;
+  card.querySelector("[data-later]").addEventListener("click", () => { standingLater(); card.hidden = true; });
 }
 
 // ---------------------------------------------------------------- Handy: ans Sichern erinnern (das Depot liegt nur auf diesem Gerät)
