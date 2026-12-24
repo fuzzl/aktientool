@@ -63,6 +63,9 @@ Das Depot zeigt den Stand des letzten Exports von Trade Republic und öffnet mit
 erinnert der Start an einen neuen Export (`abgleich.js`).
 Start, Depot und Watchlist zeigen zuerst den zuletzt geladenen Stand mit Uhrzeit und ersetzen ihn, sobald die neuen Kurse da sind
 (`merken.js`). Der Service Worker liefert die Oberfläche aus dem Gerätespeicher und meldet eine neue Version mit „Neu laden“ (`sw.js`).
+Aktienprofile und Weltauswahl bleiben im Browser (`ablage.js`): Beim nächsten Öffnen erscheint sofort der letzte Stand, ein neuerer ersetzt ihn.
+Beim ersten Laden eines Profils fragt der Server die Quellen gleichzeitig ab; antwortet filings.xbrl.org nicht, wartet er höchstens 6 Sekunden
+und versucht es dann 30 Minuten lang nicht erneut.
 Der Server steht bewusst in den USA (iad1): In Frankfurt dauerten Kennzahlen und Verläufe im Vergleich länger.
 Der Start erinnert ans Sichern, wenn es noch keine Sicherung gibt oder sie über 30 Tage alt und überholt ist (`sicherung.js`).
 

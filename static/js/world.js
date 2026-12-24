@@ -730,9 +730,11 @@ export async function renderWorld(root, params, isCurrent) {
     lastList = list;
     $("#w-head").innerHTML = cols.map(headCell).join("");
     const shown = list.slice(0, S.limit);
-    $("#w-rows").innerHTML = shown.map((r) => `<tr data-sym="${esc(r.symbol)}"${picked.has(r.symbol) ? ' class="picked"' : ""}>${cols.map((c) => cell(c, r)).join("")}</tr>`).join("") ||
+    // Handy: nur die sichtbare Darstellung bauen (Zeilen oder Tabelle)
+    const table = !isLean() || document.documentElement.hasAttribute("data-lean-table");
+    if (table) $("#w-rows").innerHTML = shown.map((r) => `<tr data-sym="${esc(r.symbol)}"${picked.has(r.symbol) ? ' class="picked"' : ""}>${cols.map((c) => cell(c, r)).join("")}</tr>`).join("") ||
       `<tr><td colspan="${cols.length}" class="muted" style="text-align:left">Keine Aktie erfüllt alle Filter.</td></tr>`;
-    $("#w-list").innerHTML = shown.map(leanRow).join("") || '<p class="muted">Keine Aktie erfüllt alle Filter.</p>';
+    if (isLean()) $("#w-list").innerHTML = shown.map(leanRow).join("") || '<p class="muted">Keine Aktie erfüllt alle Filter.</p>';
     $("#w-more-wrap").hidden = list.length <= S.limit;
     $("#w-more").textContent = `Weitere ${F.int(Math.min(PAGE, list.length - S.limit))} anzeigen`;
     const long = (S.tr && trReady ? `${F.int(list.length)} von ${F.int(trCount)} bei Trade Republic handelbaren Aktien`
@@ -1200,6 +1202,10 @@ export async function renderWorld(root, params, isCurrent) {
       $("#w-q").select();
     },
   });
+
+  // Umschalter „Tabelle“ oder Handy gedreht (breiter Bildschirm: Laptop-Ansicht): die andere Darstellung bauen
+  const layout = new MutationObserver(() => { if (isCurrent()) paint(); else layout.disconnect(); });
+  layout.observe(document.documentElement, { attributes: true, attributeFilter: ["data-lean", "data-lean-table"] });
 
   setData(loaded.data);
   $("#w-strategy").dataset.applied = strategyKey();
