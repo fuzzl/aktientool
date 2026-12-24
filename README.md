@@ -37,6 +37,18 @@ Hinweise: GitHub pausiert geplante Workflows in Repos ohne Aktivität nach 60 Ta
 Alarme prüft der Browser alle 30 Minuten, solange das Tool in einem Tab offen ist (auf Wunsch mit Mitteilung des Browsers);
 E-Mail und macOS-Mitteilungen gibt es nicht mehr. Yahoo kann Anfragen aus Rechenzentren zeitweise drosseln.
 
+## Auf dem Handy als App
+
+Die Online-Adresse im Handy-Browser öffnen, dann:
+
+- **iPhone (Safari)**: „Teilen“ → „Zum Home-Bildschirm“.
+- **Android (Chrome)**: „Mehr“ (Tab-Leiste unten) → „Installieren“ oder im Browser-Menü „App installieren“.
+
+Die App läuft ohne Browserleiste und startet auch ohne Netz (`static/sw.js`); Watchlist, Depot und Notizen liegen ohnehin auf
+dem Gerät. Kurse und Kennzahlen brauchen eine Verbindung und werden bewusst nicht zwischengespeichert. Auf dem iPhone hat die
+installierte App einen eigenen Speicher: Eingaben aus Safari oder vom Laptop über „Mehr → Meine Daten“ exportieren und in der
+App importieren. Alarme prüft auch die App nur, solange sie geöffnet ist, und beim Zurückkehren.
+
 ## Lokal starten
 
 ```bash
@@ -48,7 +60,7 @@ Dann im Browser öffnen: <http://127.0.0.1:5050>. Beenden mit `Strg+C`.
 
 Bequemer: **Doppelklick auf `Aktientool.command`** im Finder. Das startet den Server in einem Terminalfenster und öffnet die
 Seite im Standardbrowser (`AKTIENTOOL_BROWSER=1`). Läuft das Tool schon, öffnet sich nur die Seite. Das Fenster offen lassen,
-solange das Tool laufen soll. Die Oberfläche ist für den Laptop-Browser gebaut, nicht fürs Handy.
+solange das Tool laufen soll. Fürs Handy ist die Online-Fassung gedacht (siehe oben).
 
 ## Was das Tool kann
 

@@ -2,6 +2,7 @@
 // eigene Startseite, Kopfzeile blendet sich beim Runterscrollen aus, Wischen im Aktienprofil blättert in der Liste.
 // Die Wahl liegt wie Darstellung und Ansicht nur in diesem Browser (localStorage).
 import { browseStep } from "./browse.js";
+import { install, installOption } from "./pwa.js";
 import { setViewMode, viewMode } from "./mode.js";
 
 const PHONE = window.matchMedia("(max-width: 640px)");
@@ -95,6 +96,7 @@ let editing = false;
 let full = false;
 
 function paintSheet() {
+  const inst = installOption();
   const t = tabs();
   const theme = document.getElementById("theme-toggle")?.textContent || "";
   const tourBtn = document.getElementById("tour-btn");
@@ -117,6 +119,9 @@ function paintSheet() {
     </div>
     ${editing ? "" : `
     <div class="sheet-settings">
+      ${!inst ? "" : inst.button
+        ? `<div class="sheet-row"><span>Als App installieren</span><button type="button" class="btn primary" data-act="install">Installieren</button></div>`
+        : `<div class="sheet-row"><span>Als App installieren<br><small class="muted">${esc(inst.hint)}</small></span></div>`}
       <div class="sheet-row"><span>Ansicht</span>
         <div class="segmented" role="group" aria-label="Ansicht">
           <button type="button" data-mode="basic" aria-pressed="${viewMode() === "basic"}">Basis</button>
@@ -167,6 +172,7 @@ sheet.addEventListener("click", (e) => {
   const mode = e.target.closest("[data-mode]")?.dataset.mode;
   if (act === "edit") { editing = !editing; paintSheet(); }
   else if (act === "theme") { document.getElementById("theme-toggle").click(); paintSheet(); }
+  else if (act === "install") install();
   else if (act === "tour") { closeSheet(); document.getElementById("tour-btn").click(); }
   else if (mode) { setViewMode(mode); paintSheet(); }
   else if (e.target.closest("a.sheet-item")) closeSheet();
@@ -205,6 +211,7 @@ export function setAlarmCount(n) {
   unseen = n || 0;
   paintBar();
 }
+document.addEventListener("install-changed", () => { if (sheet.classList.contains("open") && !editing) paintSheet(); });
 document.addEventListener("mode-changed", () => { if (sheet.classList.contains("open")) paintSheet(); });
 
 // ---- Kopfzeile beim Runterscrollen ausblenden, beim Hochscrollen zeigen (nur Handy)

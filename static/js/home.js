@@ -89,7 +89,8 @@ export async function renderHome(root, isCurrent) {
       </section>`}
     </div>`;
   // erst fokussieren, dann die Suche anhängen: so klappt die Liste „Zuletzt angesehen“ nicht ungefragt auf
-  root.querySelector("#hero-search").focus();
+  // nicht auf Touch-Geräten: dort klappt sonst beim Öffnen die Tastatur auf
+  if (!window.matchMedia("(pointer: coarse)").matches) root.querySelector("#hero-search").focus();
   attachSearch(root.querySelector("#hero-search"), root.querySelector("#hero-results"));
   const $ = (s) => root.querySelector(s);
   $("#h-recent-clear")?.addEventListener("click", () => { clearRecent(); $("#h-recent").remove(); });

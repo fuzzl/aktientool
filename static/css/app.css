@@ -1055,7 +1055,7 @@ dialog.grp-dialog.grp-manage { width: min(1040px, calc(100vw - 40px)); }
   .mainnav .tour-btn + .icon-btn, .mainnav .mode-switch + .icon-btn { margin-top: 6px; }
 }
 @media (max-width: 640px) {
-  .search { order: 3; flex: 1 1 100%; max-width: none; }
+  .topbar .search { order: 3; flex: 1 1 100%; max-width: none; }
   .container { padding: 0 16px; }
   main.container { padding-top: 16px; }
   h1 { font-size: 23px; }
@@ -1085,6 +1085,10 @@ dialog.grp-dialog.grp-manage { width: min(1040px, calc(100vw - 40px)); }
   .card.table-scroll:not(.fits) table.data th:first-child:not(.pick) { left: -16px; }
 }
 
+/* Hinweis unter der Kopfzeile, solange keine Verbindung besteht (pwa.js) */
+.offline-bar { padding: 5px 16px; font-size: 13px; text-align: center; background: var(--surface-2); color: var(--text-secondary); border-top: 1px solid var(--border); }
+.offline-bar:empty { display: none; }
+
 /* Handy wie eine App: Tab-Leiste unten, „Mehr“ als Bottom-Sheet, Kopfzeile blendet beim Runterscrollen aus (mobile.js) */
 .tabbar, .sheet, .sheet-backdrop { display: none; }
 @media (max-width: 640px) {
@@ -1097,7 +1101,9 @@ dialog.grp-dialog.grp-manage { width: min(1040px, calc(100vw - 40px)); }
   /* eine Zeile: Logo + Suche; Navigation sitzt unten */
   .topbar-inner { flex-wrap: nowrap; padding: 8px 12px; gap: 10px; }
   .brand span, .nav-toggle, .mainnav { display: none !important; }
-  .search { order: 2; flex: 1 1 auto; }
+  .topbar .search { order: 2; flex: 1 1 auto; }
+  .field { max-width: 100%; }
+  .field select { max-width: 100%; }
   .tabbar {
     display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 70; height: var(--tabbar-h);
     padding-bottom: env(safe-area-inset-bottom);

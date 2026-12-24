@@ -15,6 +15,7 @@ import { renderLexicon } from "./lexicon.js";
 import { setViewMode, tourOverride, viewMode } from "./mode.js";
 import { applyStartPage, mobileRoute, setAlarmCount } from "./mobile.js";
 import { enterEntry, restoreScroll } from "./nav.js";
+import { initPwa } from "./pwa.js";
 import { renderProfile } from "./profile.js";
 import { renderScoreCheck } from "./scorecheck.js";
 import { renderScreener } from "./screener.js";
@@ -82,6 +83,7 @@ function paintTourBtn() {
 tourBtn.addEventListener("click", () => startPageTour());
 document.addEventListener("tutorial-changed", paintTourBtn);
 initTooltips();
+initPwa();
 attachSearch(document.getElementById("search-input"), document.getElementById("search-results"));
 
 // ---- Darstellung: System → Hell → Dunkel
@@ -132,6 +134,8 @@ document.addEventListener("alerts-changed", paintAlertBadge);
 document.addEventListener("store-changed", (e) => { if (["alarme", "*"].includes(e.detail.name)) paintAlertBadge(); });
 paintAlertBadge();
 setTimeout(checkAlertsIfDue, 5000);
+// Das Handy hält Zeitgeber im Hintergrund an: beim Zurückkehren gleich nachholen
+document.addEventListener("visibilitychange", () => { if (!document.hidden) checkAlertsIfDue(); });
 setInterval(() => { checkAlertsIfDue(); paintAlertBadge(); }, 5 * 60 * 1000);
 document.addEventListener("click", (e) => {
   const more = document.getElementById("navmore");
