@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import logging
 import math
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import pandas as pd
@@ -187,6 +188,30 @@ def _quality(annual: list[dict], estimates: dict, today: pd.Timestamp) -> dict:
     }
 
 
+_pool = ThreadPoolExecutor(4)
+
+
+def _world_row(symbol: str) -> dict:
+    try:
+        from . import world  # erst hier: die Weltauswahl braucht service nicht, aber beim Start ist sie oft noch leer
+        return world.stock(symbol) or {}
+    except Exception as e:
+        log.info("Weltauswahl nicht verfügbar: %s", e)
+        return {}
+
+
+def _warm_filings(symbol: str, row: dict) -> None:
+    """Pflichtberichte schon in den Cache holen, während die Yahoo-Daten laden; Fehler behandelt danach _filings."""
+    try:
+        cik = sec.find_cik(symbol, row.get("name"))
+        if cik:
+            sec._compact(cik)
+        elif esef.covers(row.get("isin")):
+            esef.annual_rows_soon(row["isin"], [])
+    except Exception as e:
+        log.info("Berichte für %s nicht vorab geladen: %s", symbol, e)
+
+
 def _load_raw(symbol: str, refresh: bool, light: bool) -> dict:
     """Yahoo-Rohdaten aus dem Cache. Ein im Hintergrundlauf (light) geladener Datensatz reicht fürs Profil nicht
     (ohne Termine, ISIN, Insider) und wird dann vollständig nachgeladen."""
@@ -196,9 +221,16 @@ def _load_raw(symbol: str, refresh: bool, light: bool) -> dict:
         age = cache_age(key)
         raw = peek(key) if not refresh and age is not None and age < config.TTL_YAHOO else None
         return raw if raw and raw.get("v") == yahoo.RAW_VERSION else yahoo.load(symbol, light=True)
-    raw = cached(key, config.TTL_YAHOO, lambda: yahoo.load(symbol), refresh)
+    row = _world_row(symbol)
+    warm = _pool.submit(_warm_filings, symbol, row) if config.SERVERLESS else None
+
+    def load() -> dict:
+        return yahoo.load(symbol, need_isin=not row.get("isin"))
+    raw = cached(key, config.TTL_YAHOO, load, refresh)
     if raw.get("v") != yahoo.RAW_VERSION or raw.get("light"):
-        raw = cached(key, config.TTL_YAHOO, lambda: yahoo.load(symbol), refresh=True)
+        raw = cached(key, config.TTL_YAHOO, load, refresh=True)
+    if warm:
+        warm.result()
     return raw
 
 
@@ -207,13 +239,9 @@ def _isin(symbol: str, raw: dict, info: dict, known: str | None) -> str | None:
     (LVMH: kanadische, Snowflake: argentinische ISIN); die Weltauswahl hat sie direkt aus Yahoos Screener."""
     if known:
         return known
-    try:
-        from . import world  # erst hier: die Weltauswahl braucht service nicht, aber beim Start ist sie oft noch leer
-        row = world.stock(symbol)
-        if row and row.get("isin"):
-            return row["isin"]
-    except Exception as e:
-        log.info("ISIN aus der Weltauswahl nicht verfügbar: %s", e)
+    row = _world_row(symbol)
+    if row.get("isin"):
+        return row["isin"]
     isin = raw.get("isin")
     expected = REVERSE_COUNTRIES.get(info.get("country"))
     if isin and (expected is None or isin[:2] == expected or isin[:2] in OFFSHORE_ISIN):

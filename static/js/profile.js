@@ -1,4 +1,5 @@
 // Aktien-Profil: Qualität, Kurs, Scorecard, Bewertung, fairer Wert, Dividende, Jahreswerte, Fazit
+import { recallLarge } from "./ablage.js";
 import { api, getWatchlist } from "./api.js";
 import { backToList, browseBar, browseStep, wireBrowseBar } from "./browse.js";
 import { trLine } from "./broker.js";
@@ -8,6 +9,7 @@ import { derivOverview } from "./derivlist.js";
 import * as F from "./format.js";
 import { term } from "./glossary.js";
 import { setPageKeys } from "./keys.js";
+import { recall, standLine } from "./merken.js";
 import { eyeButton, isBasic, isLean } from "./mode.js";
 import { loadOutlook, outlookSection } from "./outlook.js";
 import { remember } from "./recent.js";
@@ -131,10 +133,70 @@ function wireLeanTabs(root, symbol) {
 
 // Als installierte App gibt es keine Zurück-Taste des Browsers
 const BACK = '<button type="button" class="back-btn lean-only" data-back>‹ Zurück</button>';
-export async function renderProfile(root, symbol, isCurrent, refresh = false) {
-  root.innerHTML = browseBar(symbol) + loading(`Lade ${symbol} …`, "Beim ersten Aufruf werden Kurse, Bilanzdaten und Schätzungen geholt. Das dauert einige Sekunden.");
+// Schon einmal geöffnet: sofort das gemerkte Profil, ein neueres ersetzt es. Wer inzwischen liest oder tippt, behält seine Seite
+// und bekommt stattdessen einen Knopf.
+const FRESH = 30 * 60000;
+let renderGen = 0;
+export async function renderProfile(root, symbol, isPage, refresh = false) {
+  const gen = ++renderGen;
+  const isCurrent = () => isPage() && gen === renderGen;
+  const old = refresh ? null : await recallLarge("profil", symbol.toUpperCase());
+  if (!isCurrent()) return;
+  if (!old) { await loadProfile(root, symbol, isCurrent, refresh); return; }
+
+  const age = (Date.now() - old.at) / 1000;
+  if (F.isNum(old.data.data.age_seconds)) old.data.data.age_seconds += age;
+  showProfile(root, old.data, isCurrent, true);
+  if (Date.now() - old.at < FRESH) return;
+  const stand = (state, button = "") => { const el = root.querySelector("#profile-stand"); if (el && isCurrent()) el.innerHTML = standLine({ at: old.at, state }, true) + button; };
+  stand("busy");
+  let touched = false;
+  const touch = () => { touched = true; };
+  const events = ["pointerdown", "keydown", "wheel", "touchstart"];
+  events.forEach((e) => window.addEventListener(e, touch, { passive: true }));
+  try {
+    const p = await api.profile(symbol);
+    if (!isCurrent()) return;
+    const swap = () => {
+      if (!isCurrent()) return;
+      const y = window.scrollY;
+      const mine = ++renderGen;
+      showProfile(root, p, () => isPage() && mine === renderGen);
+      window.scrollTo({ top: y, behavior: "instant" });
+    };
+    if (!touched) { swap(); return; }
+    stand("", ' <button type="button" class="linklike" id="profile-swap">Neue Daten zeigen</button>');
+    root.querySelector("#profile-swap")?.addEventListener("click", swap);
+  } catch (e) { stand("failed"); } finally { events.forEach((e) => window.removeEventListener(e, touch)); }
+}
+
+// Während das Profil lädt: Name, Kurs und die wichtigsten Kennzahlen aus zwei schnellen Abfragen (oder dem letzten Stand)
+async function paintPreview(root, symbol, isCurrent) {
+  const paint = (q, w) => {
+    const box = root.querySelector("#profile-preview");
+    if (!box || !isCurrent() || !(q || w)) return;
+    const tiles = [["Gesamt-Score", F.isNum(w?.score_total) ? `${F.int(w.score_total)} / 100` : null], ["KGV", F.isNum(w?.pe) ? F.num(w.pe, 1) : null],
+      ["Dividendenrendite", F.isNum(w?.div_yield) ? F.pct(w.div_yield, 2) : null]].filter(([, v]) => v);
+    box.innerHTML = `<h1>${esc(w?.name || q?.name || symbol)}</h1><div class="meta">${esc([symbol, w?.exchange].filter(Boolean).join(" · "))}</div>
+      ${q ? `<div class="price">${F.money(q.price, q.currency)} <small class="${(q.change ?? 0) >= 0 ? "good" : "bad"}">${F.signedPct(q.change, 2)}</small></div>` : ""}
+      ${tiles.length ? `<dl class="preview-tiles">${tiles.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl>` : ""}`;
+    box.hidden = false;
+  };
+  let w = recall("welt", [symbol]).data[symbol];
+  let q = null;
+  paint(q, w);
+  await Promise.all([
+    api.quotes([symbol]).then((r) => { q = r[0]; paint(q, w); }).catch(() => {}),
+    w ? null : api.worldStocks([symbol]).then((r) => { w = r[symbol]; paint(q, w); }).catch(() => {}),
+  ]);
+}
+
+async function loadProfile(root, symbol, isCurrent, refresh) {
+  root.innerHTML = `${browseBar(symbol) || BACK}<section class="card profile-card" id="profile-preview" hidden></section>` + loading(`Lade ${symbol} …`, "Beim ersten Aufruf werden Kurse, Bilanzdaten und Schätzungen geholt. Das dauert einige Sekunden.");
   wireBrowseBar(root, symbol);
+  wireBack(root);
   browseKeys(symbol);
+  if (!refresh) paintPreview(root, symbol, isCurrent);
   let p;
   try {
     p = await api.profile(symbol, refresh);
@@ -145,15 +207,21 @@ export async function renderProfile(root, symbol, isCurrent, refresh = false) {
     }
     return;
   }
-  if (!isCurrent()) return;
+  if (isCurrent()) showProfile(root, p, isCurrent);
+}
+
+const wireBack = (root) => root.querySelector("[data-back]")?.addEventListener("click", () => { if (history.length > 1) history.back(); else location.hash = "#/"; });
+
+// remembered: aus dem Browser, der Kurs im Kopf wird gleich nachgeladen
+function showProfile(root, p, isCurrent, remembered = false) {
   document.title = `${p.name} – Aktientool`;
   remember(p.symbol, p.name);
   C.disposeAll();
   const build = { outlook: outlookSection, quality, business, signals, price, scorecard, valuation, fairvalue: fairValue, dividend, annual, derivatives, notes };
   // bei Trusts und Holdings zählt der Abschlag zum inneren Wert mehr als KGV & Co.: deshalb vor „Auf einen Blick“
   const tabs = `<nav class="lean-tabs lean-only" aria-label="Bereiche">${leanTabs(p).map(([k, l]) => `<button type="button" data-tab="${k}">${l}</button>`).join("")}</nav>`;
-  root.innerHTML = `<div class="profile"${p.kind && p.kind !== "stock" ? ` data-kind="${p.kind}"` : ""}>${[browseBar(p.symbol) || BACK, head(p), tabs, '<section class="card lean-only" id="sec-mine" hidden></section>', fundCard(p), trustCard(p), glance(p), overview(), subnav(), ...sections().filter(([id]) => !TOP_SECTIONS.has(id)).map(([id]) => build[id](p))].join("")}</div>`;
-  root.querySelector("[data-back]")?.addEventListener("click", () => { if (history.length > 1) history.back(); else location.hash = "#/"; });
+  root.innerHTML = `<div class="profile"${p.kind && p.kind !== "stock" ? ` data-kind="${p.kind}"` : ""}>${[browseBar(p.symbol) || BACK, '<div id="profile-stand"></div>', head(p), tabs, '<section class="card lean-only" id="sec-mine" hidden></section>', fundCard(p), trustCard(p), glance(p), overview(), subnav(), ...sections().filter(([id]) => !TOP_SECTIONS.has(id)).map(([id]) => build[id](p))].join("")}</div>`;
+  wireBack(root);
   wireLeanTabs(root, p.symbol);
   if (isLean()) {
     paintMine(root.querySelector("#sec-mine"), p, isCurrent);
@@ -161,7 +229,7 @@ export async function renderProfile(root, symbol, isCurrent, refresh = false) {
   }
   wireBrowseBar(root, p.symbol);
   loadOutlook(root, p, isCurrent);
-  startLive(root, p, isCurrent);
+  startLive(root, p, isCurrent, remembered);
   wire(root, p, isCurrent);
 }
 
@@ -247,10 +315,10 @@ function priceLine(p) {
 }
 
 // Live-Kurs jede Minute nachladen, solange das Profil offen und der Tab sichtbar ist
-function startLive(root, p, isCurrent) {
+function startLive(root, p, isCurrent, now) {
   const isin = p.live?.isin || p.trade_republic?.isin || p.facts.isin;
   if (!isin || p.currency !== "EUR") return;
-  const timer = setInterval(async () => {
+  const tick = async () => {
     if (!isCurrent()) { clearInterval(timer); return; }
     if (document.hidden) return;
     try {
@@ -262,7 +330,9 @@ function startLive(root, p, isCurrent) {
       const el = root.querySelector("#head-price");
       if (el) el.innerHTML = priceLine(p);
     } catch (e) { /* nächster Versuch in einer Minute */ }
-  }, 60000);
+  };
+  const timer = setInterval(tick, 60000);
+  if (now) tick();
 }
 
 function head(p) {

@@ -33,9 +33,10 @@ const day = (ms) => new Date(ms).toLocaleDateString("sv-SE");
 export const isToday = (ms) => ms != null && day(ms) === day(Date.now());
 
 // stand: {at, state: "busy" | "ok" | "failed"}
-export function standLine(stand) {
+// everywhere: auch am Laptop zeigen
+export function standLine(stand, everywhere = false) {
   if (!stand?.at) return "";
   const time = new Date(stand.at).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
-  return `<p class="stand lean-only" role="status">${stand.state === "busy" ? '<span class="spinner inline"></span>' : ""}Stand ${isToday(stand.at) ? "" : `${F.date(day(stand.at)).slice(0, 6)}, `}${time}${
+  return `<p class="stand ${everywhere ? "" : "lean-only"}" role="status">${stand.state === "busy" ? '<span class="spinner inline"></span>' : ""}Stand ${isToday(stand.at) ? "" : `${F.date(day(stand.at)).slice(0, 6)}, `}${time}${
     { busy: ", wird aktualisiert …", failed: ", neue Kurse gerade nicht erreichbar" }[stand.state] || ""}</p>`;
 }
