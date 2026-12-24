@@ -5,7 +5,8 @@ import * as C from "./charts.js";
 import { csvNum, downloadCsv, parseCsv, today } from "./csv.js";
 import * as F from "./format.js";
 import { term } from "./glossary.js";
-import { isBasic } from "./mode.js";
+import { isBasic, isLean } from "./mode.js";
+import { stockRow, tableToggle } from "./rows.js";
 import { attachSearch } from "./search.js";
 import { toast } from "./toast.js";
 
@@ -17,11 +18,12 @@ export async function renderDepot(root, params, isCurrent) {
   document.title = "Depot – Aktientool";
   const preset = params.get("neu") || "";
   root.innerHTML = `
-    <h1>Depot</h1>
+    <div class="page-head"><h1>Depot</h1>
+      <button type="button" class="btn primary lean-only" id="d-add" aria-expanded="${Boolean(preset)}" aria-controls="d-card">＋ Kauf</button></div>
     <p class="secondary" style="max-width:860px;margin-top:6px">Erfassen Sie Ihre Käufe mit Stückzahl und Kaufkurs in Euro (so, wie er in der
       Abrechnung Ihrer Bank steht). Das Tool zeigt Wert und Gewinn in Euro, die erwarteten Dividenden nach Quellen- und Abgeltungsteuer und
       wie sich das Depot auf Länder, Sektoren und Währungen verteilt. Die Daten bleiben in diesem Browser (sichern unter <a href="#/daten">Meine Daten</a>).</p>
-    <div class="card" style="margin-top:14px">
+    <div class="card lean-fold${preset ? " open" : ""}" id="d-card" style="margin-top:14px">
       <form class="filters" id="depot-form" autocomplete="off">
         <div class="field search" style="max-width:260px"><label for="d-symbol">Aktie (Ticker oder Name)</label>
           <input id="d-symbol" class="wide" required value="${esc(preset)}" placeholder="z. B. ALV.DE">
@@ -39,6 +41,16 @@ export async function renderDepot(root, params, isCurrent) {
   // Auswahl aus der Suche übernimmt nur den Ticker, statt das Profil zu öffnen
   attachSearch($("#d-symbol"), $("#d-results"), (sym) => { $("#d-symbol").value = sym; $("#d-shares").focus(); });
   if (preset) $("#d-shares").focus();
+  // Handy: Das Formular klappt erst über „＋ Kauf“ auf
+  const showForm = (on) => {
+    $("#d-card").classList.toggle("open", on);
+    $("#d-add").setAttribute("aria-expanded", String(on));
+  };
+  $("#d-add").addEventListener("click", () => {
+    const on = !$("#d-card").classList.contains("open");
+    showForm(on);
+    if (on) $("#d-symbol").focus();
+  });
 
   $("#depot-form").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -51,7 +63,8 @@ export async function renderDepot(root, params, isCurrent) {
       ["#d-symbol", "#d-shares", "#d-price", "#d-date", "#d-note"].forEach((s) => { $(s).value = ""; });
       $("#d-msg").textContent = "";
       toast(`Kauf ${sym} gespeichert.`, { kind: "good" });
-      $("#d-symbol").focus();
+      showForm(false);
+      if (!isLean()) $("#d-symbol").focus();
       load();
     } catch (err) { $("#d-msg").textContent = err.message; }
   });
@@ -84,7 +97,7 @@ export async function renderDepot(root, params, isCurrent) {
 
   function paint() {
     if (!lots.length) {
-      body.innerHTML = `<div class="card"><p class="muted">Noch keine Positionen. Fügen Sie oben Ihren ersten Kauf hinzu, öffnen Sie ein Aktienprofil
+      body.innerHTML = `<div class="card"><p class="muted">Noch keine Positionen. Erfassen Sie oben Ihren ersten Kauf<span class="lean-only"> über „＋ Kauf“</span>, öffnen Sie ein Aktienprofil
         und klicken Sie auf „＋ Depot“ oder übernehmen Sie Ihre Käufe aus einer Tabelle.</p></div>${importBox()}`;
       return;
     }
@@ -144,15 +157,28 @@ export async function renderDepot(root, params, isCurrent) {
     }).join("");
     shown = sorted;
     const lotRows = [...lots].sort((a, b) => (b.date || "").localeCompare(a.date || "")).map((l) => (l.id === editing ? editRow(l) : lotRow(l))).join("");
+    const day = sum(positions.map((p) => (p.valueEur != null && F.isNum(p.q?.change) ? p.valueEur - p.valueEur / (1 + p.q.change) : null)));
+    const signed = (x) => (F.isNum(x) ? `${x >= 0 ? "+" : "−"}${F.big(Math.abs(x), "€")}` : "–");
+    const line = (label, x, base) => `<div><dt>${label}</dt><dd class="${(x ?? 0) >= 0 ? "good" : "bad"}">${signed(x)}${F.isNum(x) && base ? ` (${F.signedPct(x / base, 1)})` : ""}</dd></div>`;
     body.innerHTML = `
-      <div class="grid tiles">${tiles}</div>
-      <div class="card table-scroll" style="margin-top:12px;padding:8px 8px 4px">
+      <section class="card lean-only">
+        <div class="dash-big">${F.big(total, "€")}</div>
+        <dl class="dash-list">${line("heute", day, total != null && day != null ? total - day : null)}${line("seit Kauf", pl, cost)}
+          <div><dt>Dividenden netto p. a.</dt><dd>${F.big(divNet, "€")}</dd></div></dl>
+        <div class="srows lean-list">${sorted.map((p) => stockRow({ symbol: p.sym, name: p.d?.name || p.q?.name,
+          sub: `${shareFmt(p.shares)} Stück${total && p.valueEur != null ? ` · ${F.pct(p.valueEur / total, 0)}` : ""}`,
+          value: F.big(p.valueEur, "€"), change: p.valueEur != null && p.cost ? p.valueEur / p.cost - 1 : null })).join("")}</div>
+        <p class="muted dash-note lean-list">Prozent je Aktie: seit Kauf</p>
+        ${tableToggle()}
+      </section>
+      <div class="grid tiles lean-hide">${tiles}</div>
+      <div class="card table-scroll lean-table" style="margin-top:12px;padding:8px 8px 4px">
         <table class="data screener"><thead><tr><th>Aktie</th><th>Stück</th><th>Ø Kaufkurs</th><th>Kurs</th><th>Wert</th><th>Anteil</th><th>G/V</th>
           <th>${term("quellensteuer", "Div. netto p. a.")}</th><th>${term("fairer_wert", "vs. fairer Wert")}</th>${basic ? "" : `<th>${term("scorecard", "Scores")}</th>`}</tr></thead>
           <tbody id="pos-rows">${tableRows}</tbody></table>
       </div>
       <div class="grid two" style="margin-top:12px">
-        <div class="card"><div class="chart-title"><h3>Dividenden nach Monaten (netto, erwartet)</h3><span class="muted">in €, nach den Ex-Tagen der letzten 12 Monate (Zahlung meist wenige Wochen danach)</span></div><div class="chart small" id="ch-months"></div></div>
+        <div class="card"><div class="chart-title"><h3>Dividenden nach Monaten (netto, erwartet)</h3><span class="muted lean-hide">in €, nach den Ex-Tagen der letzten 12 Monate (Zahlung meist wenige Wochen danach)</span></div><div class="chart small" id="ch-months"></div></div>
         <div class="card"><div class="chart-title"><h3>Aufteilung</h3>
           <div class="segmented" id="alloc-seg" role="group" aria-label="Aufteilung nach"><button type="button" data-k="country" aria-pressed="true">Land</button><button type="button" data-k="sector" aria-pressed="false">Sektor</button><button type="button" data-k="ccy" aria-pressed="false">Währung</button></div></div>
           <div class="chart small" id="ch-alloc"></div></div>

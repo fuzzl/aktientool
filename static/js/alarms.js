@@ -15,7 +15,7 @@ export async function renderAlarms(root, params, isCurrent) {
     <h1>Alarme</h1>
     <p class="secondary" style="max-width:860px;margin-top:6px">Ihre Alarme liegen in diesem Browser. Das Tool prüft sie alle 30 Minuten, solange es
       in einem Tab geöffnet ist, und auf Knopfdruck. Ausgelöste Alarme erscheinen hier und als Zahl in der Kopfzeile; auf Wunsch zusätzlich als
-      Mitteilung des Browsers <button class="linklike" id="a-notify" type="button" hidden>Mitteilungen erlauben</button>.</p>
+      Mitteilung des Browsers.</p>
     <div class="card" style="margin-top:14px">
       <form class="filters" id="a-form" autocomplete="off">
         <div class="field search" style="max-width:260px"><label for="a-symbol">Aktie</label>
@@ -28,6 +28,7 @@ export async function renderAlarms(root, params, isCurrent) {
         <span class="muted" id="a-msg" style="font-size:13px"></span>
       </form>
       <p class="muted" id="a-status" style="font-size:13px;margin:10px 0 0"></p>
+      <button class="linklike" id="a-notify" type="button" style="margin-top:8px" hidden>Mitteilungen erlauben</button>
     </div>
     <div class="card table-scroll" style="margin-top:12px;padding:8px 8px 4px"><table class="data"><thead><tr>
       <th>Aktie</th><th style="text-align:left">Bedingung</th><th>Angelegt</th><th style="text-align:left">Status</th><th></th></tr></thead>

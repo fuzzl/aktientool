@@ -7,7 +7,7 @@ import { derivOverview } from "./derivlist.js";
 import * as F from "./format.js";
 import { term } from "./glossary.js";
 import { setPageKeys } from "./keys.js";
-import { isBasic } from "./mode.js";
+import { isBasic, isLean } from "./mode.js";
 import { loadOutlook, outlookSection } from "./outlook.js";
 import { remember } from "./recent.js";
 import { toast } from "./toast.js";
@@ -96,6 +96,35 @@ function browseKeys(symbol, extra = {}) {
   });
 }
 
+// Schlanke Handy-Ansicht: Tabs statt einer langen Seite; welcher Abschnitt zu welchem Tab gehört, steht in app.css
+const LEAN_TABS = [["ueberblick", "Überblick"], ["bewertung", "Bewertung"], ["zahlen", "Zahlen"], ["dividende", "Dividende"], ["ausblick", "Ausblick"], ["mehr", "Mehr"]];
+let leanTab = { symbol: "", tab: "ueberblick" }; // beim Zurückkehren zur selben Aktie bleibt der Tab
+
+function wireLeanTabs(root, symbol) {
+  const box = root.querySelector(".profile");
+  const nav = root.querySelector(".lean-tabs");
+  if (leanTab.symbol !== symbol) leanTab = { symbol, tab: "ueberblick" };
+  const show = (tab) => {
+    leanTab.tab = tab;
+    box.dataset.tab = tab;
+    nav.querySelectorAll("button").forEach((b) => b.setAttribute("aria-current", String(b.dataset.tab === tab)));
+  };
+  show(leanTab.tab);
+  nav.addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-tab]");
+    if (!b) return;
+    show(b.dataset.tab);
+    b.scrollIntoView({ block: "nearest", inline: "center" });
+    // klebt die Leiste schon oben, beginnt der neue Tab direkt darunter
+    const top = box.querySelector(".profile-card").getBoundingClientRect().bottom + window.scrollY - document.querySelector(".topbar").offsetHeight;
+    if (window.scrollY > top) window.scrollTo({ top, behavior: "instant" });
+  });
+  root.querySelector("#head-more").addEventListener("click", (e) => {
+    const on = root.querySelector(".profile-card").classList.toggle("open");
+    e.currentTarget.setAttribute("aria-expanded", String(on));
+  });
+}
+
 export async function renderProfile(root, symbol, isCurrent, refresh = false) {
   root.innerHTML = browseBar(symbol) + loading(`Lade ${symbol} …`, "Beim ersten Aufruf werden Kurse, Bilanzdaten und Schätzungen geholt. Das dauert einige Sekunden.");
   wireBrowseBar(root, symbol);
@@ -116,7 +145,9 @@ export async function renderProfile(root, symbol, isCurrent, refresh = false) {
   C.disposeAll();
   const build = { outlook: outlookSection, quality, business, signals, price, scorecard, valuation, fairvalue: fairValue, dividend, annual, derivatives, notes };
   // bei Trusts und Holdings zählt der Abschlag zum inneren Wert mehr als KGV & Co.: deshalb vor „Auf einen Blick“
-  root.innerHTML = [browseBar(p.symbol), head(p), trustCard(p), glance(p), overview(), subnav(), ...sections().filter(([id]) => !TOP_SECTIONS.has(id)).map(([id]) => build[id](p))].join("");
+  const tabs = `<nav class="lean-tabs lean-only" aria-label="Bereiche">${LEAN_TABS.map(([k, l]) => `<button type="button" data-tab="${k}">${l}</button>`).join("")}</nav>`;
+  root.innerHTML = `<div class="profile">${[browseBar(p.symbol), head(p), tabs, trustCard(p), glance(p), overview(), subnav(), ...sections().filter(([id]) => !TOP_SECTIONS.has(id)).map(([id]) => build[id](p))].join("")}</div>`;
+  wireLeanTabs(root, p.symbol);
   wireBrowseBar(root, p.symbol);
   loadOutlook(root, p, isCurrent);
   startLive(root, p, isCurrent);
@@ -135,7 +166,7 @@ function priceLine(p) {
   const home = foreign(p) ? `${F.money(p.eur.original_price, p.eur.original_currency)} · 1 ${esc(fx1(p))} = ${F.num(fxRate(p), 4)} €` : "";
   if (live) {
     const time = new Date(live.time * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
-    const spread = F.isNum(live.bid) && F.isNum(live.ask) ? ` · Geld ${F.money(live.bid, "EUR")} / Brief ${F.money(live.ask, "EUR")}` : "";
+    const spread = F.isNum(live.bid) && F.isNum(live.ask) ? `<span class="lean-extra"> · Geld ${F.money(live.bid, "EUR")} / Brief ${F.money(live.ask, "EUR")}</span>` : "";
     return `${big(live.price, live.change)}
       <div class="muted price-orig"><span class="live-dot" title="Live-Kurs, wird jede Minute aktualisiert"></span>live bei Tradegate, ${time} Uhr${spread}</div>
       <div class="muted price-orig" title="Kennzahlen, fairer Wert und Scores rechnen mit diesem Kurs">Analyse mit Kurs vom ${F.date(p.data.last_price_date)}:
@@ -191,7 +222,7 @@ function head(p) {
       ${warnings ? `<ul>${warnings}</ul>` : ""}
     </div>`;
   return `
-  <section class="card">
+  <section class="card profile-card">
     <div class="profile-head">
       <div>
         <h1>${esc(p.name)}</h1>
@@ -200,13 +231,14 @@ function head(p) {
         <div id="head-price">${priceLine(p)}</div>
       </div>
       <div class="actions">
-        <button class="btn" id="watch-btn" type="button">☆ Zur Watchlist</button>
-        <button class="btn" id="group-btn" type="button" hidden title="Watchlist-Gruppen dieser Aktie wählen">Gruppe wählen</button>
+        <button class="btn" id="watch-btn" type="button">☆ <span class="lean-hide">Zur Watchlist</span><span class="lean-only">Merken</span></button>
+        <button class="btn lean-extra" id="group-btn" type="button" hidden title="Watchlist-Gruppen dieser Aktie wählen">Gruppe wählen</button>
         <a class="btn" href="#/depot?neu=${encodeURIComponent(p.symbol)}" title="Position im Depot erfassen">＋ Depot</a>
         <a class="btn" href="#/alarme?neu=${encodeURIComponent(p.symbol)}" title="Kurs- oder Bewertungsalarm anlegen">🔔 Alarm</a>
-        ${basic ? "" : `<a class="btn" href="#/vergleich?s=${encodeURIComponent(p.symbol)}" title="Mit anderen Aktien vergleichen">⇄ Vergleichen</a>`}
-        <a class="btn" href="#/callput?s=${encodeURIComponent(p.symbol)}" title="Optionsschein oder Knock-out auf diese Aktie durchrechnen">Call/Put</a>
-        <button class="btn" id="refresh-btn" type="button" title="Daten neu von Yahoo laden">↻ Aktualisieren</button>
+        ${basic ? "" : `<a class="btn lean-extra" href="#/vergleich?s=${encodeURIComponent(p.symbol)}" title="Mit anderen Aktien vergleichen">⇄ Vergleichen</a>`}
+        <a class="btn lean-extra" href="#/callput?s=${encodeURIComponent(p.symbol)}" title="Optionsschein oder Knock-out auf diese Aktie durchrechnen">Call/Put</a>
+        <button class="btn lean-extra" id="refresh-btn" type="button" title="Daten neu von Yahoo laden">↻ Aktualisieren</button>
+        <button class="btn lean-only" id="head-more" type="button" aria-expanded="false" aria-label="Weitere Aktionen und Stammdaten${d.warnings.length ? ", mit Hinweis zu den Daten" : ""}">⋯${d.warnings.length ? ' <span class="warn-dot"></span>' : ""}</button>
       </div>
     </div>
     <dl class="facts">${facts}</dl>
@@ -278,7 +310,7 @@ function glance(p) {
       <h2 style="font-size:18px">Auf einen Blick</h2>
       <a href="#/tutorial?pruefen=${encodeURIComponent(p.symbol)}">Kauf-Checkliste für diese Aktie →</a>
     </div>
-    <p class="glance-text">${esc(s.text)}</p>
+    <p class="glance-text lean-hide">${esc(s.text)}</p>
     <div class="grid tiles">${tiles}</div>
   </section>`;
 }
@@ -819,16 +851,16 @@ function price(p) {
     : `Ihr Allzeithoch erreichte die Aktie am ${F.date(ath.date)} bei ${F.money(ath.price, p.currency)}; heute notiert sie ${F.pct(Math.abs(ath.distance), 1)} darunter.`;
   return `
   <section class="section" id="sec-price">
-    <h2>Wie hoch sind die Kursgewinne bei ${esc(p.name)}?</h2>
-    <p class="lead" id="price-text"></p>
+    <h2 class="lean-hide">Wie hoch sind die Kursgewinne bei ${esc(p.name)}?</h2>
+    <p class="lead lean-hide" id="price-text"></p>
     <div class="card">
       <div class="toolbar">
         <div class="segmented" id="range-seg" role="group" aria-label="Zeitraum">
           ${RANGES.map(([l]) => `<button type="button" data-range="${l}">${l}</button>`).join("")}
         </div>
-        <label class="check"><input type="checkbox" id="log-toggle"> Logarithmische Skala</label>
+        <label class="check lean-hide"><input type="checkbox" id="log-toggle"> Logarithmische Skala</label>
         <span class="spacer"></span>
-        <span class="muted" style="font-size:13px">${unitNote(p, "day")} · Linien per Klick in der Legende ein- und ausblenden</span>
+        <span class="muted lean-hide" style="font-size:13px">${unitNote(p, "day")} · Linien per Klick in der Legende ein- und ausblenden</span>
       </div>
       <div class="chart" id="ch-price"></div>
       ${foreign(p) && p.eur.history_start && pr.series.length && pr.series[0][0] < p.eur.history_start
@@ -879,9 +911,10 @@ function priceChart(root, p) {
   const sma = { 20: smaArray(closes, 20), 50: smaArray(closes, 50), 200: smaArray(closes, 200) };
   const last = t0[t0.length - 1];
   const span = (last - t0[0]) / YEAR;
-  let range = span >= 10 ? "10J" : "Max";
+  let range = isLean() && span >= 1 ? "1J" : span >= 10 ? "10J" : "Max";
   let log = false;
-  const selected = { Kurs: true, "Total Return": true, "20-Tage-Linie": false, "50-Tage-Linie": false, "200-Tage-Linie": true };
+  const plain = isLean() && isBasic(); // Handy in der Basis-Ansicht: nur die Kurslinie, ohne Legende
+  const selected = { Kurs: true, "Total Return": !plain, "20-Tage-Linie": false, "50-Tage-Linie": false, "200-Tage-Linie": !plain };
   const el = root.querySelector("#ch-price");
   const text = root.querySelector("#price-text");
 
@@ -900,7 +933,7 @@ function priceChart(root, p) {
     const yrs = (last - t0[i0]) / YEAR;
     return {
       ...C.base(t),
-      legend: { ...C.base(t).legend, selected },
+      legend: { ...C.base(t).legend, selected, ...(plain ? { show: false } : {}) },
       tooltip: { ...C.base(t).tooltip, formatter: C.timeTooltip((v) => F.money(v, p.currency)) },
       xAxis: C.timeAxis(t, yrs),
       yAxis: log ? C.valueAxis(t, { type: "log", logBase: 10, scale: false }) : C.valueAxis(t),
@@ -1743,7 +1776,8 @@ async function wire(root, p, isCurrent) {
   groupBtn.addEventListener("click", () => openAssign([p.symbol], `Gruppen für ${p.name || p.symbol}`));
   const paintWatch = (on) => {
     if (!isCurrent()) return;
-    watchBtn.textContent = on ? "★ In der Watchlist" : "☆ Zur Watchlist";
+    watchBtn.innerHTML = on ? '★ <span class="lean-hide">In der Watchlist</span><span class="lean-only">Gemerkt</span>'
+      : '☆ <span class="lean-hide">Zur Watchlist</span><span class="lean-only">Merken</span>';
     groupBtn.hidden = !on;
     if (on) paintGroups().catch(() => {});
   };
