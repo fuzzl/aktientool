@@ -53,6 +53,8 @@ App importieren. Alarme prüft auch die App nur, solange sie geöffnet ist, und 
 und Watchlist zeigen Aktien als einfache Zeilen („Alle Kennzahlen als Tabelle“ schaltet um), das Kaufformular öffnet sich über „＋ Kauf“,
 Filter und Gruppen der Watchlist über einen Knopf, das Aktienprofil ist in Tabs geteilt, Erklärtexte stehen hinter „?“. Ohne eigene
 Wahl gilt auf dem Handy die Basis-Ansicht. Während der Touren erscheint die volle Ansicht.
+In der Weltauswahl steht je Aktie eine Zeile mit Score und dem Wert, nach dem sortiert ist; Filter, Status und die volle
+Tabelle mit Mehrfachauswahl und CSV liegen hinter „Filter“, „?“ und „Alle Kennzahlen als Tabelle“.
 
 ## Lokal starten
 

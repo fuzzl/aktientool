@@ -257,8 +257,8 @@ new MutationObserver(() => {
   const h1 = app.querySelector("h1:not([data-help])");
   if (!h1 || location.hash.startsWith("#/daten")) return;
   let intro = (h1.closest(".page-head") || h1).nextElementSibling;
-  while (intro && !intro.matches("p.secondary, .card")) intro = intro.nextElementSibling;
-  if (!intro?.matches("p.secondary")) return;
+  while (intro && !intro.matches("p.secondary, .page-sub, .card")) intro = intro.nextElementSibling;
+  if (!intro?.matches("p.secondary, .page-sub")) return;
   h1.dataset.help = "";
   intro.classList.add("intro");
   const b = document.createElement("button");
