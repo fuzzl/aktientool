@@ -4,10 +4,11 @@ import { trackBrowse } from "./browse.js";
 import { NOT_TR_TAG } from "./broker.js";
 import * as F from "./format.js";
 import { term } from "./glossary.js";
-import { isBasic, isLean } from "./mode.js";
+import { introSeen, openIntro } from "./intro.js";
+import { amountsHidden, eyeButton, isBasic, isLean } from "./mode.js";
 import { clearRecent, recent } from "./recent.js";
 import * as C from "./charts.js";
-import { changePill, stockRow } from "./rows.js";
+import { amt, changePill, stockRow } from "./rows.js";
 import { depotSeries, RANGES, rangeOf } from "./verlauf.js";
 import { savedFilters, savedHref } from "./savedfilters.js";
 import { attachSearch } from "./search.js";
@@ -66,7 +67,7 @@ export async function renderHome(root, isCurrent) {
     </section>` : ""}
     <h1 class="lean-only">Übersicht</h1>
     <div class="grid three dash" style="margin-top:16px">
-      <section class="card" id="h-depot"><div class="chart-title"><h2>Depot</h2><a href="#/depot">Öffnen →</a></div>${loadingLine("Lade Kurse …")}</section>
+      <section class="card" id="h-depot"><div class="chart-title"><h2>Depot</h2>${eyeButton()}<a href="#/depot">Öffnen →</a></div>${loadingLine("Lade Kurse …")}</section>
       <section class="card" id="h-alerts"><div class="chart-title"><h2>Alarme</h2><a href="#/alarme">Alle Alarme →</a></div>${loadingLine("Lade …")}</section>
       <section class="card" id="h-dates"><div class="chart-title"><h2>Nächste Termine</h2><a href="#/termine">Alle Termine →</a></div>${loadingLine("Lade …")}</section>
     </div>
@@ -128,6 +129,7 @@ export async function renderHome(root, isCurrent) {
   if (!isCurrent()) return;
   const live = new Map(quotes.map((q) => [q.symbol, q]));
   const movers = paintDepot($("#h-depot"), lots, live, worldRows);
+  if (isLean() && !lots.length && !watch.size && !introSeen()) openIntro();
   if (isLean() && lots.length) {
     paintMovers($("#h-movers"), movers);
     paintCurve($("#h-curve"), lots, live, isCurrent);
@@ -138,21 +140,25 @@ export async function renderHome(root, isCurrent) {
 
 // ---------------------------------------------------------------- Handy: Wertkurve des Depots mit Zeiträumen
 const RANGE_KEY = "handyZeitraum";
-const RANGE_TEXT = { "1W": "in 1 Woche", "1M": "in 1 Monat", "6M": "in 6 Monaten", "1J": "in 1 Jahr", Max: "seit Kauf" };
+const RANGE_TEXT = { "1W": "in 1 Woche", "1M": "in 1 Monat", "6M": "in 6 Monaten", "1J": "in 1 Jahr", Max: "insgesamt" };
 async function paintCurve(box, lots, live, isCurrent) {
   const seg = (range) => `<div class="segmented range-seg" role="group" aria-label="Zeitraum">${RANGES.map(([k]) =>
     `<button type="button" data-range="${k}" aria-pressed="${k === range}">${k}</button>`).join("")}</div>`;
   let range = "1J";
   try { if (RANGE_TEXT[localStorage.getItem(RANGE_KEY)]) range = localStorage.getItem(RANGE_KEY); } catch (e) { /* nur Komfort */ }
   let history;
-  try { history = await api.priceHistory([...new Set(lots.map((l) => l.symbol))].slice(0, QUOTES_MAX)); } catch (e) {
+  let spans;
+  try {
+    spans = await api.depotSpans();
+    spans.sort((a, b) => Boolean(a.to) - Boolean(b.to)); // Aktien im Depot zuerst, falls die Abfrage an ihre Grenze kommt
+    history = await api.priceHistory([...new Set(spans.map((l) => l.symbol))].slice(0, QUOTES_MAX)); } catch (e) {
     if (isCurrent()) box.innerHTML = '<p class="muted dash-note">Der Verlauf ist gerade nicht verfügbar.</p>';
     return;
   }
   if (!isCurrent()) return;
   const eur = (l) => (l.currency === "EUR" ? 1 : live.get(l.symbol)?.eur_rate ?? 1);
   const prices = new Map([...live].filter(([, q]) => q.currency === "EUR" && F.isNum(q.price)).map(([s, q]) => [s, q.price]));
-  const { points, missing } = depotSeries(lots.map((l) => ({ symbol: l.symbol, shares: l.shares, cost: l.shares * l.price * eur(l), date: l.date })), history, prices);
+  const { points, missing } = depotSeries(spans.map((l) => ({ ...l, cost: l.cost * eur(l) })), history, prices);
   if (points.length < 2) {
     box.innerHTML = '<p class="muted dash-note">Für die Kurve gibt es noch keine Kursverläufe.</p>';
     return;
@@ -160,7 +166,7 @@ async function paintCurve(box, lots, live, isCurrent) {
   box.innerHTML = `<p class="curve-sum" id="h-gain" aria-live="polite"></p><div class="curve" id="h-chart" role="img"></div>
     ${seg(range)}
     <p class="curve-key"><span class="k-line">Wert</span><span class="k-dash">Kaufwert</span></p>
-    <p class="muted dash-note">Nur Aktien, die Sie noch haben; ohne Dividenden${missing.length ? `. Ohne Verlauf: ${esc(missing.join(", "))}` : ""}</p>`;
+    <p class="muted dash-note">${spans.some((l) => l.to) ? "Mit Verkäufen" : "Nur Aktien im Depot"}, ohne Dividenden und Gebühren${missing.length ? `. Ohne Verlauf: ${esc(missing.join(", "))}` : ""}</p>`;
   const cut = () => rangeOf(points, RANGES.find(([k]) => k === range)[1]);
   const build = (t) => {
     const pts = cut().points;
@@ -170,9 +176,9 @@ async function paintCurve(box, lots, live, isCurrent) {
     const short = (v) => new Date(v).toLocaleDateString("de-DE", { day: "numeric", month: "short" });
     return {
       ...C.base(t), legend: { show: false }, grid: { left: 18, right: 2, top: 10, bottom: 2, containLabel: true },
-      tooltip: { ...C.base(t).tooltip, formatter: C.timeTooltip((v) => F.money(v, "€")) },
+      tooltip: { ...C.base(t).tooltip, formatter: C.timeTooltip((v) => (amountsHidden() ? "••••" : F.money(v, "€"))) },
       xAxis: { ...axis, axisLine: { show: false }, splitNumber: 3, axisLabel: { ...axis.axisLabel, alignMinLabel: "left", alignMaxLabel: "right", ...(span < 100 ? { formatter: short } : {}) } },
-      yAxis: C.valueAxis(t, { position: "right", splitNumber: 3 }),
+      yAxis: C.valueAxis(t, { position: "right", splitNumber: 3, ...(amountsHidden() ? { axisLabel: { show: false } } : {}) }),
       series: [
         C.line("Wert", at(1), t.series[0], { areaStyle: { opacity: 0.1, color: t.series[0] } }),
         C.line("Kaufwert", at(2), t.muted, { step: "end", lineStyle: { width: 1.5, type: "dashed", color: t.muted } }),
@@ -181,11 +187,13 @@ async function paintCurve(box, lots, live, isCurrent) {
   };
   const sum = () => {
     const { gain, pct } = cut();
-    box.querySelector("#h-gain").innerHTML = `${changePill(pct)} <span>${gain >= 0 ? "+" : "−"}${F.big(Math.abs(gain), "€")} ${RANGE_TEXT[range]}</span>`;
+    box.querySelector("#h-gain").innerHTML = `${changePill(pct)} <span>${amt(`${gain >= 0 ? "+" : "−"}${F.big(Math.abs(gain), "€")}`)} ${RANGE_TEXT[range]}</span>`;
     box.querySelector("#h-chart").setAttribute("aria-label", `Wertentwicklung des Depots ${RANGE_TEXT[range]}: ${F.signedPct(pct, 1)}`);
   };
   sum();
   const chart = C.mount(box.querySelector("#h-chart"), build);
+  const onAmounts = () => { if (isCurrent()) chart.update(); else document.removeEventListener("amounts-changed", onAmounts); };
+  document.addEventListener("amounts-changed", onAmounts);
   box.querySelector(".range-seg").addEventListener("click", (e) => {
     const b = e.target.closest("[data-range]");
     if (!b) return;
@@ -204,7 +212,7 @@ function paintMovers(card, movers) {
   const down = list.filter((m) => m.change < 0).slice(-3).reverse();
   if (!list.length) return;
   const rows = (title, items) => (items.length ? `<p class="dash-sub">${title}</p><div class="srows">${items.map((m) => stockRow({ symbol: m.sym, name: m.name,
-    sub: `${m.dayEur >= 0 ? "+" : "−"}${F.money(Math.abs(m.dayEur), "€")} im Depot`, value: F.money(m.price, "€"), change: m.change })).join("")}</div>` : "");
+    subHtml: `${amt(`${m.dayEur >= 0 ? "+" : "−"}${F.money(Math.abs(m.dayEur), "€")}`)} im Depot`, value: F.money(m.price, "€"), change: m.change })).join("")}</div>` : "");
   card.innerHTML = `<div class="chart-title"><h2>Heute im Depot</h2><a href="#/depot">Alle →</a></div>${rows("Gewinner", up)}${rows("Verlierer", down)}`;
   card.hidden = false;
 }
@@ -242,8 +250,8 @@ function paintDepot(card, lots, live, worldRows) {
   const signedMoney = (x) => `${x >= 0 ? "+" : "−"}${F.big(Math.abs(x), "€")}`;
   const top = movers.filter((m) => F.isNum(m.change)).sort((a, b) => Math.abs(b.dayEur) - Math.abs(a.dayEur)).slice(0, 3);
   body.outerHTML = `
-    <div class="dash-big">${F.big(value, "€")}</div>
-    <p class="day-line lean-only">${changePill(dayPct)} <span>${signedMoney(day)} heute</span></p>
+    <div class="dash-big">${amt(F.big(value, "€"))}</div>
+    <p class="day-line lean-only">${changePill(dayPct)} <span>${amt(signedMoney(day))} heute</span></p>
     <dl class="dash-list lean-hide">
       <div><dt>heute</dt><dd class="${day >= 0 ? "good" : "bad"}">${signedMoney(day)} (${F.signedPct(dayPct, 1)})</dd></div>
       <div><dt>seit Kauf</dt><dd class="${pl >= 0 ? "good" : "bad"}">${signedMoney(pl)} (${F.signedPct(cost ? pl / cost : null, 1)})</dd></div>

@@ -304,3 +304,12 @@ def test_deep_run_stores_monthly_prices_and_counts_sec_outages(monkeypatch):
     assert deep.run_for([{"symbol": "SAP.DE", "isin": None}], seconds=30)["analysed"] == 2
     monkeypatch.setattr(deep, "_store", None)
     rueckblick.reset()
+
+
+def test_ohne_isin_keine_aussage_zur_handelbarkeit(monkeypatch):
+    # ETFs und Kryptowerte: Yahoo nennt keine ISIN, die Handelsliste sagt dann nichts aus
+    monkeypatch.setattr(world.lsx, "current", lambda: {"date": "2026-12-24", "items": {}})
+    monkeypatch.setattr(world.lsx, "find", lambda listing, isins: None)
+    monkeypatch.setattr(world, "_prepared", lambda: None)
+    assert world.trade_republic("BTC-EUR", None)["tradable"] is None
+    assert world.trade_republic("ABC", "US0000000001")["tradable"] is False

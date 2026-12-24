@@ -30,7 +30,7 @@ SERIES = f"v.depotSeries({LOTS}, {HIST}, new Map([['A',13]]), now)"
 def test_series_adds_lots_from_their_date_and_ends_with_live_price():
     res = _node(SERIES)
     assert res["missing"] == ["X"]
-    assert res["points"] == [["2026-05-04", 122, 120], ["2026-06-08", 136, 132], ["2026-06-09", 126, 132], ["2026-06-10", 129, 132]]
+    assert res["points"] == [["2026-05-04", 122, 120, 120], ["2026-06-08", 136, 132, 132], ["2026-06-09", 126, 132, 132], ["2026-06-10", 129, 132, 132]]
 
 
 def test_range_gain_ignores_money_added():
@@ -42,9 +42,20 @@ def test_range_gain_ignores_money_added():
     assert _node(f"v.rangeOf({SERIES}.points, 365, now)")["gain"] == -3
 
 
+def test_sold_shares_stay_in_the_curve_until_the_sale():
+    lots = "[{symbol:'A',shares:2,price:10,cost:20,date:'2026-05-01',to:'2026-06-08',proceeds:30},{symbol:'B',shares:1,cost:100,date:'2026-05-02'}]"
+    pts = _node(f"v.depotSeries({lots}, {HIST}, new Map(), now).points")
+    assert pts == [["2026-05-04", 122, 120, 120], ["2026-06-08", 100, 100, 90], ["2026-06-09", 90, 100, 90], ["2026-06-10", 90, 100, 90]]
+    res = _node(f"v.rangeOf(v.depotSeries({lots}, {HIST}, new Map(), now).points, null, now)")
+    assert res["gain"] == 0 and res["pct"] == 0  # +10 aus dem Verkauf, -10 bei B
+    # Kaufkurs vor einem Split 10:1: der Verlauf ist schon umgerechnet
+    split = "[{symbol:'A',shares:1,price:100,cost:100,date:'2026-05-01',to:'2026-06-09',proceeds:130}]"
+    assert _node(f"v.depotSeries({split}, {HIST}, new Map(), now).points")[0] == ["2026-05-04", 110, 100, 100]
+
+
 def test_lots_without_date_and_empty():
     pts = _node("v.depotSeries([{symbol:'A',shares:1,cost:5}], {A:[['2025-01-01',4],['2026-01-02',6]]}, new Map(), now).points")
-    assert pts == [["2026-01-02", 6, 5], ["2026-06-10", 6, 5]]
+    assert pts == [["2026-01-02", 6, 5, 5], ["2026-06-10", 6, 5, 5]]
     assert _node("v.rangeOf([], 7, now)") == {"points": [], "gain": None, "pct": None}
 
 

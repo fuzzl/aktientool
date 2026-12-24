@@ -5,6 +5,8 @@
 // Die Funktionen liefern dasselbe wie früher die Server-Endpunkte (api.js ruft sie an deren Stelle auf) und prüfen die
 // Eingaben genauso; Fehler kommen als StoreError mit verständlicher Meldung.
 
+import { openLots, plan, replay } from "./buchungen.js";
+
 const PREFIX = "aktientool.";
 const memory = new Map(); // Ersatz, wenn der Browser keinen Speicher erlaubt (privates Fenster o. Ä.)
 let persistent = true;
@@ -240,6 +242,12 @@ export function addPositions(rows) {
 
 // Gelöschten Kauf zurückholen („Rückgängig“): mit derselben Kennung und Währung wie vorher
 export function restorePosition(data) {
+  const moves = movements();
+  const move = moves.find((m) => m.id === data.id);
+  if (move) {
+    if (move.fix?.at(-1)?.factor === 0) move.fix = move.fix.slice(0, -1);
+    return saveMovements(moves);
+  }
   const item = lot(data.symbol, data);
   if (ID_RE.test(String(data.id ?? ""))) item.id = String(data.id);
   if (data.currency !== "EUR") delete item.currency;
@@ -251,9 +259,61 @@ export function restorePosition(data) {
   return items;
 }
 
+// Buchungen aus dem Trade-Republic-Export (siehe buchungen.js). Die Käufe, die daraus noch offen sind, stehen mit derselben
+// Kennung auch im Depot; dort geänderte oder gelöschte werden in der Buchung vermerkt und das Depot daraus neu abgeleitet.
+export function movements() {
+  const items = read("buchungen", []);
+  return Array.isArray(items) ? items : [];
+}
+
+function saveMovements(moves) {
+  const ids = new Set(moves.map((m) => m.id));
+  const items = [...positions().filter((l) => !ids.has(l.id)), ...openLots(moves)];
+  write("buchungen", moves);
+  write("depot", items);
+  return items;
+}
+
+export const planImport = (fresh) => plan(movements(), positions(), fresh);
+
+// übernimmt den Plan; zurück kommt der vorherige Stand für „Rückgängig“
+export function applyPlan(p) {
+  const before = { buchungen: movements(), depot: positions() };
+  const depot = p.depot.map((l) => ({ ...lot(l.symbol, l), id: l.id, ...(l.currency === "EUR" ? {} : { currency: undefined }) }));
+  write("buchungen", p.moves);
+  write("depot", depot);
+  return before;
+}
+
+export function restoreDepot(before) {
+  write("buchungen", before.buchungen);
+  write("depot", before.depot);
+}
+
+// Haltezeiten für die Wertkurve: alle Käufe samt verkaufter Teile; cost in der Währung des Kaufs
+export function depotSpans() {
+  const moves = movements();
+  const ids = new Set(moves.map((m) => m.id));
+  return [...positions().filter((l) => !ids.has(l.id)).map((l) => ({ symbol: l.symbol, shares: l.shares, price: l.price, cost: l.shares * l.price,
+    currency: l.currency, date: l.date, to: null, proceeds: null })),
+  ...replay(moves).spans.filter((s) => s.symbol).map((s) => ({ ...s, currency: "EUR" }))];
+}
+
 // Einen Kauf korrigieren; nur die übergebenen Felder ändern sich, die Währung bleibt, wie sie war
 export function updatePosition(id, data) {
   const items = positions();
+  const moves = movements();
+  const move = moves.find((m) => m.id === id);
+  if (move) {
+    const cur = items.find((p) => p.id === id);
+    if (!cur) throw new StoreError("Kauf nicht gefunden");
+    const shares = "shares" in data ? number(data.shares, "Stückzahl") : cur.shares;
+    const price = "price" in data ? number(data.price, "Kaufkurs") : cur.price;
+    if ("date" in data) move.date = day(data.date);
+    if ("note" in data) move.note = String(data.note ?? "").slice(0, 500);
+    if (shares !== cur.shares || price !== cur.price) move.fix = [...(move.fix || []), { at: new Date().toISOString(), factor: shares / cur.shares, price }];
+    return saveMovements(moves);
+  }
   const item = items.find((p) => p.id === id);
   if (!item) throw new StoreError("Kauf nicht gefunden");
   if ("shares" in data) item.shares = number(data.shares, "Stückzahl");
@@ -265,6 +325,12 @@ export function updatePosition(id, data) {
 }
 
 export function removePosition(id) {
+  const moves = movements();
+  const move = moves.find((m) => m.id === id);
+  if (move) { // bleibt als Buchung erhalten, sonst käme der Kauf beim nächsten Import wieder
+    move.fix = [...(move.fix || []), { at: new Date().toISOString(), factor: 0, price: null }];
+    return saveMovements(moves);
+  }
   const items = positions().filter((p) => p.id !== id);
   write("depot", items);
   return items;
@@ -406,6 +472,7 @@ export const SECTIONS = {
   watchlist: { label: "Watchlist", file: "watchlist.json", empty: [] },
   watchgruppen: { label: "Gruppen der Watchlist", file: "watchgruppen.json", empty: [] },
   depot: { label: "Depot", file: "depot.json", empty: [] },
+  buchungen: { label: "Buchungen aus Trade Republic", file: "buchungen.json", empty: [] },
   notizen: { label: "Notizen", file: "notizen.json", empty: {} },
   alarme: { label: "Alarme", file: "alarme.json", empty: [] },
   handelbar: { label: "Korrekturen zur Handelbarkeit", file: "handelbar.json", empty: {} },
@@ -443,6 +510,21 @@ function cleanSection(name, value) {
         if (p.currency !== "EUR") delete item.currency;
         return item;
       } catch (e) { throw new StoreError(`Depot, Eintrag ${i + 1}: ${e.message}`); }
+    });
+  }
+  if (name === "buchungen") {
+    return value.map((m, i) => {
+      try {
+        if (!["buy", "sell", "out", "div"].includes(m?.kind) || !ID_RE.test(String(m.id ?? ""))) throw new StoreError("unbekannte Buchung");
+        const opt = (v, n) => (v == null ? null : number(v, n, false));
+        const item = { id: String(m.id), kind: m.kind, isin: text(m.isin, 20).toUpperCase(), symbol: m.symbol ? symbol(m.symbol) : null, name: text(m.name, 200),
+          date: day(m.date), when: text(m.when, 40), fee: opt(m.fee, "Gebühr") || 0, tax: opt(m.tax, "Steuer") || 0,
+          shares: m.kind === "div" ? opt(m.shares, "Stückzahl") : number(m.shares, "Stückzahl"),
+          ...(m.kind === "div" ? { gross: number(m.gross, "Betrag", false) } : { price: m.kind === "buy" ? number(m.price, "Kaufkurs") : opt(m.price, "Kurs") }) };
+        if (m.note != null) item.note = String(m.note).slice(0, 500);
+        if (Array.isArray(m.fix)) item.fix = m.fix.map((f) => ({ at: text(f?.at, 40), factor: number(f?.factor, "Korrektur", false), price: opt(f?.price, "Kaufkurs") }));
+        return item;
+      } catch (e) { throw new StoreError(`Buchungen, Eintrag ${i + 1}: ${e.message}`); }
     });
   }
   if (name === "alarme") {
@@ -503,6 +585,8 @@ export function parseImport(files) {
 }
 
 export function applyImport(sections, mode = "replace") {
+  // Sicherung aus der Zeit vor den Buchungen: alte Buchungen passen nicht zum ersetzten Depot
+  if (mode === "replace" && sections.depot && !sections.buchungen) sections = { ...sections, buchungen: [] };
   for (const [name, value] of Object.entries(sections)) {
     if (mode === "merge") {
       const cur = read(name, SECTIONS[name].empty);
@@ -516,6 +600,7 @@ export function applyImport(sections, mode = "replace") {
       write(name, value);
     }
   }
+  if (sections.buchungen?.length) saveMovements(movements());
 }
 
 export function clearAll() {

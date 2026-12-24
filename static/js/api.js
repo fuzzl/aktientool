@@ -133,6 +133,11 @@ export const api = {
   depotUpdate: (id, changes) => local(() => store.updatePosition(id, changes)),
   depotRestore: (item) => local(() => store.restorePosition(item)),
   depotImport: (items) => local(() => store.addPositions(items)),
+  depotMoves: () => local(() => store.movements()),
+  depotSpans: () => local(() => store.depotSpans()),
+  depotPlan: (moves) => local(() => store.planImport(moves)),
+  depotApply: (plan) => local(() => store.applyPlan(plan)),
+  depotUndo: (before) => local(() => store.restoreDepot(before)),
   depotRemove: (id) => local(() => store.removePosition(id)),
   alerts: () => local(() => ({ alerts: store.alertList(), types: store.ALERT_TYPES, status: store.alertStatus() })),
   alertAdd: async (item) => {

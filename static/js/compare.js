@@ -4,6 +4,7 @@ import { trackBrowse } from "./browse.js";
 import * as C from "./charts.js";
 import * as F from "./format.js";
 import { term } from "./glossary.js";
+import { isBasic } from "./mode.js";
 import { attachSearch } from "./search.js";
 
 const esc = F.escapeHtml;
@@ -51,6 +52,10 @@ const ROWS = [
   ["Dividendenertrag", "scorecard", (p) => p.scorecard.find((s) => s.key === "dividend_income")?.score, (v) => (F.isNum(v) ? `${v} / 10` : "–"), 1],
 ];
 
+// Basis-Ansicht auf dem Handy: nur diese Zeilen
+const BASIC = new Set(["Sektor", "Börsenwert", "Gewinnstabilität", "Gewinnwachstum p. a.", "Multiple aktuell", "Kurs vs. fairer Wert", "Erwartete Rendite p. a.",
+  "Dividendenrendite", "Dividendenwachstum p. a.", "Ausschüttungsquote", "Momentum (200 Tage)", "Analysten-Kursziel", "Allgemein", "Qualität", "Bewertung", "Dividende", "Markt & Erwartungen"]);
+
 export async function renderCompare(root, params, isCurrent) {
   document.title = "Vergleich – Aktientool";
   const symbols = [...new Set((params.get("s") || "").split(",").map((s) => s.trim().toUpperCase()).filter(Boolean))].slice(0, MAX);
@@ -92,13 +97,14 @@ export async function renderCompare(root, params, isCurrent) {
   if (!isCurrent()) return;
   const profiles = results.filter((r) => r.ok).map((r) => r.p);
   const failed = results.filter((r) => !r.ok).map((r) => `${esc(r.s)}: ${esc(r.e.message)}`);
-  const head = profiles.map((p) => `<th><a href="#/aktie/${encodeURIComponent(p.symbol)}">${esc(p.name)}</a><div class="muted" style="font-size:12px;font-weight:400">${esc(p.symbol)}</div></th>`).join("");
+  const head = profiles.map((p) => `<th><a href="#/aktie/${encodeURIComponent(p.symbol)}"><span class="lean-hide">${esc(p.name)}</span><b class="lean-only">${esc(p.symbol)}</b></a><div class="muted lean-hide" style="font-size:12px;font-weight:400">${esc(p.symbol)}</div></th>`).join("");
   const body = ROWS.map(([label, t, get, fmt, better]) => {
-    if (!get) return `<tr class="group"><td colspan="${profiles.length + 1}">${esc(label)}</td></tr>`;
+    const less = isBasic() && !BASIC.has(label) ? " lean-hide" : "";
+    if (!get) return `<tr class="group${less}"><td colspan="${profiles.length + 1}">${esc(label)}</td></tr>`;
     const values = profiles.map((p) => { try { return get(p); } catch (e) { return null; } });
     const nums = values.filter((v) => typeof v === "number" && Number.isFinite(v));
     const best = better && nums.length > 1 ? (better > 0 ? Math.max(...nums) : Math.min(...nums)) : null;
-    return `<tr><td>${t ? term(t, esc(label)) : esc(label)}</td>${profiles.map((p, i) => `<td${values[i] === best ? ' class="best"' : ""}>${fmt(values[i], p)}</td>`).join("")}</tr>`;
+    return `<tr class="${less}"><td>${t ? term(t, esc(label)) : esc(label)}</td>${profiles.map((p, i) => `<td${values[i] === best ? ' class="best"' : ""}>${fmt(values[i], p)}</td>`).join("")}</tr>`;
   }).join("");
   $("#c-body").innerHTML = `
     ${failed.length ? `<div class="notice"><ul>${failed.map((f) => `<li class="warn">${f}</li>`).join("")}</ul></div>` : ""}
@@ -107,7 +113,7 @@ export async function renderCompare(root, params, isCurrent) {
         <div class="segmented" id="c-range" role="group" aria-label="Zeitraum">${RANGES.map(([l]) => `<button type="button" data-r="${l}">${l}</button>`).join("")}</div></div>
       <div class="chart" id="ch-compare"></div>
     </div>
-    <div class="card table-scroll" style="margin-top:12px"><table class="data compare"><thead><tr><th></th>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+    <div class="card table-scroll" style="margin-top:12px"><table class="data compare" style="--n:${profiles.length}"><thead><tr><th></th>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
   trackBrowse($("#c-body"), "Vergleich", () => profiles.map((p) => [p.symbol, p.name]));
   let range = "5J";
   const years = () => RANGES.find(([l]) => l === range)[1];

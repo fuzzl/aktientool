@@ -1,6 +1,7 @@
 // Termine: Quartalszahlen, Ex-Tage und Dividendenzahlungen der Aktien aus Watchlist und Depot
 import { api, getWatchlist, loadSummaries } from "./api.js";
 import * as F from "./format.js";
+import { avatar } from "./rows.js";
 
 const esc = F.escapeHtml;
 const KINDS = {
@@ -66,8 +67,18 @@ export async function renderCalendar(root, isCurrent) {
       <td>${e.amount ? `ca. ${F.money(e.amount, e.d.currency, 3)} je Aktie` : ""}</td>
       <td>${e.kind === "earnings" && F.isNum(e.d.revisions_90d) ? `Schätzung 90 T.: ${F.signedPct(e.d.revisions_90d, 1)}` : ""}</td></tr>`;
   }).join("");
+  // Handy: einfache Liste nach Monaten, ohne Vergangenes
+  const months = new Map();
+  for (const e of upcoming) if (e.day >= today) months.set(fmtMonth(e.day), [...(months.get(fmtMonth(e.day)) || []), e]);
+  const sub = (e) => [KINDS[e.kind][0] === "Zahlen" ? "Quartalszahlen" : KINDS[e.kind][0], e.amount ? `ca. ${F.money(e.amount, e.d.currency, 2)} je Aktie` : "",
+    depotSyms.has(e.d.symbol) ? "im Depot" : ""].filter(Boolean).join(" · ");
+  const short = (day) => new Date(`${day}T12:00:00`).toLocaleDateString("de-DE", { weekday: "short", day: "numeric", month: "numeric" });
+  const list = [...months].map(([m, items]) => `<section class="card lean-only" style="margin-top:12px"><h2>${esc(m)}</h2><div class="srows">${items.map((e) =>
+    `<a class="srow" href="#/aktie/${encodeURIComponent(e.d.symbol)}">${avatar(e.d.symbol, e.d.name)}<span class="srow-main"><b>${esc(e.d.name)}</b><small>${esc(sub(e))}</small></span>
+      <span class="srow-val"><b>${short(e.day)}</b></span></a>`).join("")}</div></section>`).join("")
+    || (upcoming.length ? '<div class="card lean-only"><p class="muted">Keine anstehenden Termine bekannt.</p></div>' : "");
   root.querySelector("#k-body").innerHTML = upcoming.length
-    ? `<div class="card table-scroll"><table class="data"><thead><tr><th>Datum</th><th style="text-align:left">Termin</th><th style="text-align:left">Aktie</th>
+    ? `${list}<div class="card table-scroll lean-hide"><table class="data"><thead><tr><th>Datum</th><th style="text-align:left">Termin</th><th style="text-align:left">Aktie</th>
         <th>Dividende</th><th>Analysten</th></tr></thead><tbody>${html}</tbody></table></div>`
     : '<div class="card"><p class="muted">Keine bekannten Termine.</p></div>';
 }

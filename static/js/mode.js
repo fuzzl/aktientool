@@ -35,6 +35,21 @@ document.addEventListener("click", (e) => {
   try { localStorage.setItem(TABLE_KEY, on ? "1" : "0"); } catch (err) { /* nur Komfort */ }
 });
 
+// Handy: Geldbeträge und Stückzahlen auf Knopfdruck verbergen (amt() in rows.js, Auge im Depot und auf der Startseite)
+const HIDE_KEY = "betraegeVerborgen";
+export const amountsHidden = () => isLean() && root.hasAttribute("data-hide-amounts");
+const paintEyes = () => document.querySelectorAll("[data-hide-toggle]").forEach((b) => b.setAttribute("aria-pressed", String(root.hasAttribute("data-hide-amounts"))));
+try { root.toggleAttribute("data-hide-amounts", localStorage.getItem(HIDE_KEY) === "1"); } catch (e) { /* nur Komfort */ }
+document.addEventListener("click", (e) => {
+  if (!e.target.closest("[data-hide-toggle]")) return;
+  const on = root.toggleAttribute("data-hide-amounts");
+  try { localStorage.setItem(HIDE_KEY, on ? "1" : "0"); } catch (err) { /* nur Komfort */ }
+  paintEyes();
+  document.dispatchEvent(new CustomEvent("amounts-changed"));
+});
+export const eyeButton = () => `<button type="button" class="eye-btn lean-only" data-hide-toggle aria-label="Beträge verbergen" aria-pressed="${root.hasAttribute("data-hide-amounts")}">
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path class="slash" d="M4 4l16 16"/></svg></button>`;
+
 function apply(wasBasic) {
   root.dataset.mode = isBasic() ? "basic" : "advanced";
   paintLean();
