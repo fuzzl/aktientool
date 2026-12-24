@@ -91,6 +91,7 @@ export function timeAxis(t, spanYears) {
   return {
     type: "time",
     // Beschriftung nur mit Jahreszahl: dann auch höchstens ein Strich pro Jahr, sonst steht „2024“ doppelt da
+    splitNumber: spanYears < 0.2 && narrow() ? 3 : undefined,
     minInterval: spanYears > 3 ? 365 * 24 * 3600 * 1000 : undefined,
     axisLine: { lineStyle: { color: t.baseline } },
     axisTick: { show: false },

@@ -1531,3 +1531,4 @@ html[data-lean] { overscroll-behavior-y: contain; }
 #price-sum { min-height: 26px; }
 #price-note { font-size: 13px; margin: 6px 0 0; }
 #price-note:empty { display: none; }
+[data-lean] #range-seg { width: 100%; }

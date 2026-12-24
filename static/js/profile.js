@@ -1013,6 +1013,10 @@ function priceChart(root, p) {
     if (Array.isArray(intra) || intra === "busy") return;
     intra = "busy";
     const res = p.currency === "EUR" ? await api.intraday(p.symbol).catch(() => []) : [];
+    // vergangene Tage enden mit dem amtlichen Schlusskurs; die 5-Minuten-Kurse hören kurz vor der Schlussauktion auf
+    const today = new Date().toLocaleDateString("sv-SE");
+    const official = new Map(raw.slice(-10));
+    for (const [day, rows] of res) if (day < today && official.has(day)) rows.push([rows[rows.length - 1][0] + 300000, official.get(day)]);
     intra = res.length ? res : "failed";
     if (el.isConnected && INTRADAY.includes(range)) { describe(); chart.update(); }
   };
@@ -1029,6 +1033,10 @@ function priceChart(root, p) {
       return i > 0 && at.getMinutes() === 0 && at.getHours() % hours === 0;
     };
     const axis = C.categoryAxis(t, d.pts.map(([ms]) => ms));
+    const yAxis = C.valueAxis(t);
+    const values = [d.base, ...d.pts.map(([, v]) => v)];
+    const [lo, hi] = [Math.min(...values), Math.max(...values)];
+    const pad = (hi - lo) * 0.06 || hi * 0.01; // Luft, damit die Vergleichslinie nicht auf dem Rand liegt
     return {
       ...C.base(t),
       grid: { ...C.base(t).grid, top: 16 },
@@ -1036,7 +1044,7 @@ function priceChart(root, p) {
       tooltip: { ...C.base(t).tooltip, formatter: ([x]) => (x ? `<div style="opacity:.7">${C.dateDE(d.pts[x.dataIndex][0])}, ${clock(d.pts[x.dataIndex][0])} Uhr</div><b>${F.money(x.value, p.currency)}</b>` : "") },
       xAxis: { ...axis, boundaryGap: false, axisLabel: { ...axis.axisLabel, interval: mark, align: range === "1W" ? "left" : "center",
         formatter: (ms) => (range === "1W" ? new Date(Number(ms)).toLocaleDateString("de-DE", { day: "numeric", month: "numeric" }) : clock(Number(ms))) } },
-      yAxis: C.valueAxis(t, { min: (v) => Math.min(v.min, d.base), max: (v) => Math.max(v.max, d.base) }),
+      yAxis: { ...yAxis, min: lo - pad, max: hi + pad, axisLabel: { ...yAxis.axisLabel, showMinLabel: false, showMaxLabel: false } },
       series: [C.line("Kurs", d.pts.map(([, v]) => v), t.series[0], { markLine: { silent: true, symbol: "none", label: { show: false },
         lineStyle: { color: t.muted, type: "dashed", width: 1 }, data: [{ yAxis: d.base }] } })],
     };
@@ -1068,7 +1076,7 @@ function priceChart(root, p) {
 
   const sum = root.querySelector("#price-sum");
   const note = root.querySelector("#price-note");
-  const showSum = (change, diff, label) => { sum.innerHTML = `${changePill(change)} <span>${diff >= 0 ? "+" : "−"}${F.money(Math.abs(diff), p.currency)} ${label}</span>`; };
+  const showSum = (change, diff, label) => { sum.innerHTML = `${changePill(change)} <span>${diff >= 0 ? "+" : "−"}${F.money(Math.abs(diff), p.currency === "EUR" ? "€" : p.currency)} ${label}</span>`; };
   const describeIntraday = () => {
     const d = intraday();
     if (!d) {

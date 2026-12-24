@@ -129,6 +129,7 @@ Tutorial-Seite (`#/tutorial?teil=touren`). Erledigte Touren bleiben im Browser u
 | Funktion | Inhalt |
 | --- | --- |
 | Tastenkürzel | `/` oder ⌘ K springt in die Suche, `?` zeigt alle Kürzel (auch „Mehr“ → Tastenkürzel), `g` und ein Buchstabe wechselt die Seite (`g w` Weltauswahl, `g l` Watchlist, `g d` Depot, `g h` Übersicht …). Im Profil: ← → blättern, `b` zurück zur Liste, `m` Watchlist an/aus, `n` Notizen. In der Weltauswahl: `f` Filter ein/aus, `s` Suchfeld. Kürzel greifen nicht, solange man in ein Feld tippt (`static/js/keys.js`) |
+| Zeiträume im Kursdiagramm | 1 Tag, 1 Woche, 1 Monat, 1 Jahr, 3 Jahre, Max. 1 Tag und 1 Woche zeigen Yahoo-Kurse im 5-Minuten-Takt (`/api/tagesverlauf`, erst beim Antippen geladen), verglichen mit dem Schlusskurs davor |
 | Stern in der Suche | Jeder Vorschlag der Suche in Kopfzeile und Startseite lässt sich per ☆ merken, ohne das Profil zu öffnen; die Liste bleibt dabei offen (`search.js`) |
 | Zuletzt angesehen | Die Suche zeigt bei leerem Feld die zuletzt geöffneten Profile, die Startseite eine Zeile mit ihnen (localStorage, `recent.js`) |
 | Blättern im Profil | Wer ein Profil aus einer Liste öffnet (Weltauswahl, Screener, Watchlist, Depot, Startseite, Vergleich), sieht über dem Profil „‹ vorige · 3 von 57 · nächste ›“ und „← Liste“. Blättern ersetzt den Verlaufseintrag, „Zurück“ führt also direkt zur Liste; dort springt das Tool an die Zeile der zuletzt angesehenen Aktie (`browse.js`) |
