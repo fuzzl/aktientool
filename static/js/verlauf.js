@@ -7,7 +7,8 @@ const isoDay = (ms) => new Date(ms).toLocaleDateString("sv-SE"); // JJJJ-MM-TT i
 // to: Tag des Verkaufs (null: noch im Depot), proceeds: Erlös (null: ohne Verkauf ausgebucht, dann zählt der Kurs des Tages).
 // Ergebnis: points [[Tag, Wert, Kaufwert, bis dahin netto eingesetztes Geld]] und missing (Ticker ohne Verlauf, nicht in der Kurve).
 // Käufe ohne Datum zählen ab dem ersten bekannten Kauf, ganz ohne Datumsangaben ab einem Jahr vor heute.
-export function depotSeries(lots, history, live, now = Date.now()) {
+// dividends: [{symbol, date, net}] zählen wie ausgezahltes Geld, also als Gewinn.
+export function depotSeries(lots, history, live, now = Date.now(), dividends = []) {
   const today = isoDay(now);
   const missing = [...new Set(lots.map((l) => l.symbol))].filter((s) => !history[s]?.length);
   const used = lots.filter((l) => history[l.symbol]?.length);
@@ -37,6 +38,7 @@ export function depotSeries(lots, history, live, now = Date.now()) {
       }
     });
   }
+  for (const d of dividends) if (bySym.has(d.symbol)) for (const pt of points) if (pt[0] >= d.date) pt[3] -= d.net;
   return { points, missing };
 }
 
@@ -50,7 +52,7 @@ function splitFactor(paid, close, known) {
 
 // Ausschnitt für einen Zeitraum in Tagen (null = alles) mit Gewinn in dieser Zeit, auch aus Verkäufen. Käufe im Zeitraum
 // zählen nicht als Gewinn, sondern als eingesetztes Geld; die Prozente beziehen sich auf den höchsten Einsatz im Zeitraum.
-export function rangeOf(points, days, now = Date.now()) {
+export function rangeOf(points, days, now = Date.now(), index = null) {
   if (!points.length) return { points: [], gain: null, pct: null };
   const from = days == null ? "" : isoDay(now - days * 86400000);
   let first = 0;
@@ -61,5 +63,28 @@ export function rangeOf(points, days, now = Date.now()) {
   const part = points.slice(first);
   const gain = v1 - v0 - (f1 - f0);
   const invested = v0 + Math.max(0, ...part.map((p) => p[3] - f0));
-  return { points: part, gain, pct: invested > 0 ? gain / invested : null };
+  const res = { points: part, gain, pct: invested > 0 ? gain / invested : null };
+  if (index) res.index = sameMoney(part, index, v0, f0, invested);
+  return res;
+}
+
+// Vergleich: dasselbe Geld zu denselben Zeitpunkten in einem Index-ETF. index: [[Tag, Kurs in €]]. Startet mit dem Wert des
+// Depots, danach fließt am selben Tag gleich viel hinein und heraus. null, wenn Kurse fehlen oder mehr entnommen wurde, als da wäre.
+function sameMoney(part, index, v0, f0, invested) {
+  const slack = isoDay(Date.parse(`${part[0][0]}T12:00:00`) + 7 * 86400000);
+  if (!index.length || index[0][0] > slack) return null;
+  let i = 0;
+  let price = index[0][1];
+  let units = null;
+  let paid = f0;
+  const points = [];
+  for (const [day, , , flow] of part) {
+    while (i < index.length && index[i][0] <= day) price = index[i++][1];
+    units = (units ?? v0 / price) + (flow - paid) / price;
+    paid = flow;
+    if (units < -1e-6) return null;
+    points.push([day, units * price]);
+  }
+  const gain = points.at(-1)[1] - v0 - (paid - f0);
+  return { points, gain, pct: invested > 0 ? gain / invested : null };
 }

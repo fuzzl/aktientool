@@ -56,7 +56,10 @@ Wahl gilt auf dem Handy die Basis-Ansicht. Während der Touren erscheint die vol
 
 Aussehen dort wie eine iOS-App (eigene Farben unter `:root[data-lean]`). Der Start zeigt die Wertkurve des Depots: Der Server
 liefert unter `/api/verlauf` nur Kursverläufe in Euro, die Rechnung mit Käufen und Stückzahlen läuft im Browser (`verlauf.js`).
-Verkaufte Aktien aus dem Trade-Republic-Export zählen bis zum Verkauf mit.
+Verkaufte Aktien aus dem Trade-Republic-Export zählen bis zum Verkauf mit, erhaltene Dividenden als Gewinn. Die Vergleichslinie
+„MSCI World“ steckt dasselbe Geld zu denselben Zeitpunkten in den ETF iShares Core MSCI World (EUNL.DE, `sameMoney`).
+Kennzahlen je Aktie merkt sich der Browser (`kennzahlenCache` in `api.js`, 6 Stunden frisch, bis 7 Tage alt als Zwischenstand).
+Der Start erinnert ans Sichern, wenn es noch keine Sicherung gibt oder sie über 30 Tage alt und überholt ist (`sicherung.js`).
 
 Seiten für den großen Bildschirm (Trusts & Holdings, Screener, Score-Check, Tutorial) bietet das Handy nicht an (`LAPTOP_ONLY` in
 `mobile.js`); statt des Tutorials gibt es drei Karten (`intro.js`). Vergleich, Termine, Lexikon und Alarme haben dort eine eigene

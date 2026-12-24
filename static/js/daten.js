@@ -2,6 +2,7 @@
 // auf ein anderes Gerät oder in einen anderen Browser übertragen (Import) und löschen.
 import { api } from "./api.js";
 import * as F from "./format.js";
+import { lastBackup, markBackup, saveBackup } from "./sicherung.js";
 import * as store from "./store.js";
 import { toast } from "./toast.js";
 
@@ -26,6 +27,7 @@ export async function renderData(root, params, isCurrent) {
         <button class="btn primary" id="d-export" type="button">Exportieren (JSON-Datei)</button>
         <label class="btn" for="d-file" style="cursor:pointer">Importieren …</label>
         <input id="d-file" type="file" accept=".json,application/json" multiple hidden>
+        <span class="muted" id="d-last" style="font-size:13px"></span>
       </div>
       <p class="muted" style="font-size:13px;margin:10px 0 0;max-width:820px">Importieren nimmt eine Sicherung aus „Exportieren“ – oder die Dateien
         aus dem Ordner <code>data</code> der früheren lokalen Fassung (watchlist.json, depot.json, notizen.json, alarme.json, handelbar.json,
@@ -55,16 +57,15 @@ export async function renderData(root, params, isCurrent) {
   const onChange = () => { if (isCurrent()) paintCounts(); else document.removeEventListener("store-changed", onChange); };
   document.addEventListener("store-changed", onChange);
 
-  $("#d-export").addEventListener("click", () => {
-    const blob = new Blob([JSON.stringify(store.exportAll(), null, 1)], { type: "application/json" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `aktientool-daten-${new Date().toISOString().slice(0, 10)}.json`;
-    document.body.append(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-    toast("Sicherung heruntergeladen.", { kind: "good" });
+  const paintLast = () => {
+    const at = lastBackup();
+    $("#d-last").textContent = at ? `Letzte Sicherung: ${new Date(at).toLocaleDateString("de-DE")}` : "";
+  };
+  paintLast();
+  $("#d-export").addEventListener("click", async () => {
+    if (!(await saveBackup())) return;
+    toast("Sicherung gespeichert.", { kind: "good" });
+    if (isCurrent()) paintLast();
   });
 
   $("#d-file").addEventListener("change", async (e) => {
@@ -96,6 +97,7 @@ export async function renderData(root, params, isCurrent) {
       if (b.dataset.mode !== "cancel") {
         try {
           store.applyImport(found, b.dataset.mode);
+          if (b.dataset.mode === "replace") { markBackup(); paintLast(); } // Stand entspricht jetzt der Datei
           toast("Daten übernommen.", { kind: "good" });
           document.dispatchEvent(new CustomEvent("alerts-changed"));
         } catch (err) {

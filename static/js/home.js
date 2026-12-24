@@ -10,13 +10,16 @@ import { clearRecent, recent } from "./recent.js";
 import * as C from "./charts.js";
 import { amt, changePill, stockRow } from "./rows.js";
 import { depotSeries, RANGES, rangeOf } from "./verlauf.js";
+import { backupDue, lastBackup, remindLater, saveBackup } from "./sicherung.js";
 import { savedFilters, savedHref } from "./savedfilters.js";
 import { attachSearch } from "./search.js";
+import { toast } from "./toast.js";
 import { tutorialProgress } from "./tutorial.js";
 import { presetHref } from "./world.js";
 
 const esc = F.escapeHtml;
 const QUOTES_MAX = 100; // Grenze von /api/quotes
+const INDEX = "EUNL.DE"; // iShares Core MSCI World, thesaurierend (Kurs enthält die Dividenden), in Euro
 
 // Schnelleinstiege in die Weltauswahl; basic: auch in der Basis-Ansicht
 const WORLD_LINKS = [
@@ -72,6 +75,7 @@ export async function renderHome(root, isCurrent) {
       <section class="card" id="h-dates"><div class="chart-title"><h2>Nächste Termine</h2><a href="#/termine">Alle Termine →</a></div>${loadingLine("Lade …")}</section>
     </div>
     <section class="card lean-only" id="h-movers" hidden></section>
+    <section class="card lean-only" id="h-backup" hidden></section>
     <section class="card" id="h-watch" style="margin-top:12px">
       <div class="chart-title"><h2>Watchlist</h2><a href="#/watchlist"><span class="lean-hide">Mit allen Kennzahlen öffnen</span><span class="lean-only">Alle</span> →</a></div>
       <div id="h-watch-body">${loadingLine("Lade Kurse …")}</div>
@@ -123,7 +127,7 @@ export async function renderHome(root, isCurrent) {
   const symbols = [...new Set([...depotSyms, ...watch])];
   // Kurse (inkl. Termine) und Kennzahlen der Weltauswahl je eine Sammelabfrage: schnell, ohne einzelne Profile zu laden
   const [quotes, worldRows] = await Promise.all([
-    symbols.length ? api.quotes(symbols.slice(0, QUOTES_MAX)).catch(() => []) : [],
+    symbols.length ? api.quotes(isLean() && lots.length ? [...new Set([INDEX, ...symbols])].slice(0, QUOTES_MAX) : symbols.slice(0, QUOTES_MAX)).catch(() => []) : [],
     symbols.length ? api.worldStocks(symbols).catch(() => ({})) : {},
   ]);
   if (!isCurrent()) return;
@@ -132,6 +136,7 @@ export async function renderHome(root, isCurrent) {
   if (isLean() && !lots.length && !watch.size && !introSeen()) openIntro();
   if (isLean() && lots.length) {
     paintMovers($("#h-movers"), movers);
+    paintBackup($("#h-backup"));
     paintCurve($("#h-curve"), lots, live, isCurrent);
   }
   paintDates($("#h-dates"), symbols, live, worldRows, new Set(depotSyms));
@@ -141,53 +146,72 @@ export async function renderHome(root, isCurrent) {
 // ---------------------------------------------------------------- Handy: Wertkurve des Depots mit Zeiträumen
 const RANGE_KEY = "handyZeitraum";
 const RANGE_TEXT = { "1W": "in 1 Woche", "1M": "in 1 Monat", "6M": "in 6 Monaten", "1J": "in 1 Jahr", Max: "insgesamt" };
+const VERSUS_KEY = "handyVergleichslinie";
 async function paintCurve(box, lots, live, isCurrent) {
   const seg = (range) => `<div class="segmented range-seg" role="group" aria-label="Zeitraum">${RANGES.map(([k]) =>
     `<button type="button" data-range="${k}" aria-pressed="${k === range}">${k}</button>`).join("")}</div>`;
   let range = "1J";
   try { if (RANGE_TEXT[localStorage.getItem(RANGE_KEY)]) range = localStorage.getItem(RANGE_KEY); } catch (e) { /* nur Komfort */ }
+  let versus = "msci";
+  try { if (localStorage.getItem(VERSUS_KEY) === "cost") versus = "cost"; } catch (e) { /* nur Komfort */ }
   let history;
   let spans;
+  let dividends;
   try {
-    spans = await api.depotSpans();
+    [spans, dividends] = await Promise.all([api.depotSpans(), api.depotDividends()]);
     spans.sort((a, b) => Boolean(a.to) - Boolean(b.to)); // Aktien im Depot zuerst, falls die Abfrage an ihre Grenze kommt
-    history = await api.priceHistory([...new Set(spans.map((l) => l.symbol))].slice(0, QUOTES_MAX)); } catch (e) {
+    history = await api.priceHistory([...new Set([INDEX, ...spans.map((l) => l.symbol)])].slice(0, QUOTES_MAX)); } catch (e) {
     if (isCurrent()) box.innerHTML = '<p class="muted dash-note">Der Verlauf ist gerade nicht verfügbar.</p>';
     return;
   }
   if (!isCurrent()) return;
   const eur = (l) => (l.currency === "EUR" ? 1 : live.get(l.symbol)?.eur_rate ?? 1);
   const prices = new Map([...live].filter(([, q]) => q.currency === "EUR" && F.isNum(q.price)).map(([s, q]) => [s, q.price]));
-  const { points, missing } = depotSeries(spans.map((l) => ({ ...l, cost: l.cost * eur(l) })), history, prices);
+  const { points, missing } = depotSeries(spans.map((l) => ({ ...l, cost: l.cost * eur(l) })), history, prices, Date.now(), dividends);
+  const index = [...(history[INDEX] || [])];
+  if (index.length && prices.has(INDEX)) index.push([new Date().toLocaleDateString("sv-SE"), prices.get(INDEX)]);
   if (points.length < 2) {
     box.innerHTML = '<p class="muted dash-note">Für die Kurve gibt es noch keine Kursverläufe.</p>';
     return;
   }
-  box.innerHTML = `<p class="curve-sum" id="h-gain" aria-live="polite"></p><div class="curve" id="h-chart" role="img"></div>
+  box.innerHTML = `<p class="curve-sum" id="h-gain" aria-live="polite"></p><p class="curve-sum" id="h-msci" aria-live="polite"></p><div class="curve" id="h-chart" role="img"></div>
     ${seg(range)}
-    <p class="curve-key"><span class="k-line">Wert</span><span class="k-dash">Kaufwert</span></p>
-    <p class="muted dash-note">${spans.some((l) => l.to) ? "Mit Verkäufen" : "Nur Aktien im Depot"}, ohne Dividenden und Gebühren${missing.length ? `. Ohne Verlauf: ${esc(missing.join(", "))}` : ""}</p>`;
-  const cut = () => rangeOf(points, RANGES.find(([k]) => k === range)[1]);
+    <div class="curve-key"><span class="k-line">Ihr Depot</span>
+      <div class="segmented" id="h-versus" role="group" aria-label="Vergleichslinie">${[["msci", "MSCI World"], ["cost", "Kaufwert"]].map(([k, l]) =>
+        `<button type="button" data-versus="${k}" aria-pressed="${k === versus}">${l}</button>`).join("")}</div></div>
+    <p class="muted dash-note" id="h-curve-note"></p>`;
+  const how = `${spans.some((l) => l.to) ? "Mit Verkäufen" : "Nur Aktien im Depot"}${dividends.length ? " und erhaltenen Dividenden, ohne Gebühren" : ", ohne Dividenden und Gebühren"}.${
+    missing.length ? ` Ohne Verlauf: ${esc(missing.join(", "))}.` : ""}`;
+  const cut = () => rangeOf(points, RANGES.find(([k]) => k === range)[1], Date.now(), index);
   const build = (t) => {
-    const pts = cut().points;
-    const at = (i) => pts.map((p) => [Date.parse(`${p[0]}T12:00:00`), Math.round(p[i] * 100) / 100]);
+    const { points: pts, index: msci } = cut();
+    const at = (i, pts_ = pts) => pts_.map((p) => [Date.parse(`${p[0]}T12:00:00`), Math.round(p[i] * 100) / 100]);
     const span = pts.length > 1 ? (at(1).at(-1)[0] - at(1)[0][0]) / 86400000 : 0;
     const axis = C.timeAxis(t, span / 365);
     const short = (v) => new Date(v).toLocaleDateString("de-DE", { day: "numeric", month: "short" });
     return {
-      ...C.base(t), legend: { show: false }, grid: { left: 18, right: 2, top: 10, bottom: 2, containLabel: true },
+      ...C.base(t), legend: { show: false }, grid: { left: 18, right: 6, top: 10, bottom: 2, containLabel: true },
       tooltip: { ...C.base(t).tooltip, formatter: C.timeTooltip((v) => (amountsHidden() ? "••••" : F.money(v, "€"))) },
       xAxis: { ...axis, axisLine: { show: false }, splitNumber: 3, axisLabel: { ...axis.axisLabel, alignMinLabel: "left", alignMaxLabel: "right", ...(span < 100 ? { formatter: short } : {}) } },
       yAxis: C.valueAxis(t, { position: "right", splitNumber: 3, ...(amountsHidden() ? { axisLabel: { show: false } } : {}) }),
       series: [
-        C.line("Wert", at(1), t.series[0], { areaStyle: { opacity: 0.1, color: t.series[0] } }),
-        C.line("Kaufwert", at(2), t.muted, { step: "end", lineStyle: { width: 1.5, type: "dashed", color: t.muted } }),
+        C.line("Ihr Depot", at(1), t.series[0], { areaStyle: { opacity: 0.1, color: t.series[0] } }),
+        versus === "msci" && msci ? C.line("MSCI World", at(1, msci.points), t.series[1])
+          : C.line("Kaufwert", at(2), t.muted, { step: "end", lineStyle: { width: 1.5, type: "dashed", color: t.muted } }),
       ],
     };
   };
   const sum = () => {
-    const { gain, pct } = cut();
-    box.querySelector("#h-gain").innerHTML = `${changePill(pct)} <span>${amt(`${gain >= 0 ? "+" : "−"}${F.big(Math.abs(gain), "€")}`)} ${RANGE_TEXT[range]}</span>`;
+    const { gain, pct, index: msci } = cut();
+    const money = (x) => amt(`${x >= 0 ? "+" : "−"}${F.big(Math.abs(x), "€")}`);
+    box.querySelector("#h-gain").innerHTML = `${changePill(pct)} <span>${money(gain)} ${RANGE_TEXT[range]}</span>`;
+    const vs = box.querySelector("#h-msci");
+    vs.hidden = versus !== "msci";
+    const lead = msci && F.isNum(pct) ? (Math.round(pct * 1000) - Math.round(msci.pct * 1000)) / 10 : null;
+    vs.innerHTML = msci ? `${changePill(msci.pct)} <span>${money(msci.gain)} im MSCI World${lead == null ? "" : lead === 0 ? " · gleichauf" : ` · Sie liegen ${F.num(Math.abs(lead), 1)} Punkte ${lead > 0 ? "vorn" : "zurück"}`}</span>`
+      : "<span>Für diesen Zeitraum ist kein Vergleich mit dem MSCI World möglich.</span>";
+    box.dataset.versus = versus === "msci" && msci ? "msci" : "cost";
+    box.querySelector("#h-curve-note").innerHTML = `${how}${versus === "msci" && msci ? " MSCI World: dasselbe Geld zu denselben Zeitpunkten im ETF iShares Core MSCI World, mit Dividenden." : ""}`;
     box.querySelector("#h-chart").setAttribute("aria-label", `Wertentwicklung des Depots ${RANGE_TEXT[range]}: ${F.signedPct(pct, 1)}`);
   };
   sum();
@@ -202,6 +226,34 @@ async function paintCurve(box, lots, live, isCurrent) {
     box.querySelectorAll("[data-range]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
     sum();
     chart.update();
+  });
+  box.querySelector("#h-versus").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-versus]");
+    if (!b) return;
+    versus = b.dataset.versus;
+    try { localStorage.setItem(VERSUS_KEY, versus); } catch (err) { /* nur Komfort */ }
+    box.querySelectorAll("[data-versus]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+    sum();
+    chart.update();
+  });
+}
+
+// ---------------------------------------------------------------- Handy: ans Sichern erinnern (das Depot liegt nur auf diesem Gerät)
+function paintBackup(card) {
+  if (!backupDue()) return;
+  const last = lastBackup();
+  card.innerHTML = `<h2>Depot sichern</h2>
+    <p class="secondary" style="margin:6px 0 0">${last ? `Seit der letzten Sicherung am ${new Date(last).toLocaleDateString("de-DE")} hat sich etwas geändert.`
+      : "Ihr Depot liegt nur auf diesem Gerät. Eine Sicherungsdatei schützt es, falls das Handy verloren geht."}</p>
+    <div class="preset-row"><button type="button" class="btn primary" data-backup="save">Jetzt sichern</button><button type="button" class="btn" data-backup="later">Später</button></div>`;
+  card.hidden = false;
+  card.addEventListener("click", async (e) => {
+    const act = e.target.closest("[data-backup]")?.dataset.backup;
+    if (!act) return;
+    if (act === "later") remindLater();
+    else if (!(await saveBackup())) return;
+    else toast("Depot gesichert. Bewahren Sie die Datei außerhalb dieses Handys auf.", { kind: "good" });
+    card.hidden = true;
   });
 }
 

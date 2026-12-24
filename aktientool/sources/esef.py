@@ -19,6 +19,7 @@ import json
 import time
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 
 from .. import config
@@ -46,6 +47,18 @@ CONCEPTS = {
 PER_SHARE = {"eps"}
 SHARE_COUNTS = {"shares"}
 PLAIN_DIMENSIONS = {"concept", "entity", "period", "unit"}  # Werte mit weiteren Achsen (Segmente …) zählen nicht
+
+
+WAIT = 15
+_background = ThreadPoolExecutor(4)
+
+
+def annual_rows_soon(isin: str, splits: list[list], fy_month: int | None = None) -> list[dict]:
+    """Wie annual_rows, online aber höchstens WAIT Sekunden (dann TimeoutError). Das Laden läuft im Hintergrund weiter, so
+    liegen die Berichte beim nächsten Aufruf meist im Cache."""
+    if not config.SERVERLESS:
+        return annual_rows(isin, splits, fy_month)
+    return _background.submit(annual_rows, isin, splits, fy_month).result(timeout=WAIT)
 
 
 def covers(isin: str | None) -> bool:
@@ -158,8 +171,11 @@ def annual_rows(isin: str, splits: list[list], fy_month: int | None = None) -> l
     if not lei:
         return []
     merged: dict[str, dict] = {}
-    for filing in annual_reports(filings(lei), fy_month):
-        values = _filing_values(filing)
+    reports = annual_reports(filings(lei), fy_month)
+    # Online wartet jemand auf die Antwort: Berichte (je mehrere MB) gleichzeitig laden
+    with ThreadPoolExecutor(3 if config.SERVERLESS else 1) as pool:
+        loaded = list(pool.map(_filing_values, reports))
+    for filing, values in zip(reports, loaded):
         # „date_added“ ist der Tag der Aufnahme ins Archiv, bei älteren Berichten oft Jahre nach der Veröffentlichung.
         # Für die Split-Bereinigung zählt die Veröffentlichung: spätestens rund 5 Monate nach Geschäftsjahresende
         published = min(filing["added"] or "9999", (date.fromisoformat(filing["end"]) + timedelta(days=150)).isoformat())

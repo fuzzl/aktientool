@@ -78,3 +78,54 @@ def test_endpoint_converts_and_thins(monkeypatch):
     assert r["EU"][-1] == [days[-1], 200]
     assert 371 + 60 <= len(r["EU"]) <= 371 + 64  # ein Jahr täglich, davor wöchentlich
     assert [d for d, _ in r["EU"]] == sorted(d for d, _ in r["EU"])
+
+
+def test_same_money_in_an_index():
+    idx = "[['2026-04-30',50],['2026-05-04',50],['2026-06-08',60],['2026-06-10',55]]"
+    res = _node(f"v.rangeOf({SERIES}.points, null, now, {idx}).index")
+    # 120 € zu 50, 12 € zu 60, heute 55
+    assert res["points"][-1][1] == pytest.approx((120 / 50 + 12 / 60) * 55)
+    assert res["gain"] == pytest.approx(143 - 132) and res["pct"] == pytest.approx(11 / 132)
+    # Zeitraum beginnt mit dem Wert des Depots, nicht mit dem Kaufwert
+    week = _node(f"v.rangeOf({SERIES}.points, 7, now, {idx}).index")
+    assert week["points"][0] == ["2026-05-04", 122]
+    # kein Kurs zum Beginn oder mehr entnommen, als im ETF gewesen wäre: kein Vergleich
+    assert _node(f"v.rangeOf({SERIES}.points, null, now, [['2026-06-08',60]]).index") is None
+    sold = "[{symbol:'A',shares:2,price:10,cost:20,date:'2026-05-01',to:'2026-06-08',proceeds:90},{symbol:'B',shares:1,cost:10,date:'2026-05-02'}]"
+    assert _node(f"v.rangeOf(v.depotSeries({sold}, {HIST}, new Map(), now).points, null, now, {idx}).index") is None
+
+
+def test_dividends_count_as_gain():
+    div = "[{symbol:'A',date:'2026-06-08',net:3},{symbol:'X',date:'2026-06-08',net:9}]"
+    pts = f"v.depotSeries({LOTS}, {HIST}, new Map([['A',13]]), now, {div}).points"
+    assert _node(f"v.rangeOf({pts}, null, now)")["gain"] == 0  # -3 aus Kursen, +3 Dividende; X ohne Verlauf zählt nicht
+
+
+def test_slow_annual_reports_do_not_block_the_answer(monkeypatch):
+    import threading
+    from aktientool.sources import esef
+    gate = threading.Event()
+    monkeypatch.setattr(config, "SERVERLESS", True)
+    monkeypatch.setattr(esef, "WAIT", 0.05)
+    monkeypatch.setattr(esef, "annual_rows", lambda *a: gate.wait(5) and [])
+    with pytest.raises(TimeoutError):
+        esef.annual_rows_soon("FR0000120321", [])
+    gate.set()
+
+
+def test_sec_gets_a_second_try_but_not_for_missing_pages(monkeypatch):
+    import urllib.error
+    from aktientool.sources import sec
+    monkeypatch.setattr(sec.time, "sleep", lambda s: None)
+    codes = [429]
+
+    def fetch(url):
+        if codes:
+            raise urllib.error.HTTPError(url, codes.pop(0), "", {}, None)
+        return {"ok": True}
+
+    monkeypatch.setattr(sec, "_fetch_json", fetch)
+    assert sec._get_json("x") == {"ok": True}
+    codes[:] = [404]
+    with pytest.raises(urllib.error.HTTPError):
+        sec._get_json("x")

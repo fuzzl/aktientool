@@ -8,8 +8,11 @@ werden um spätere Aktiensplits bereinigt.
 from __future__ import annotations
 
 import gzip
+import http.client
 import json
 import re
+import time
+import urllib.error
 import urllib.request
 from datetime import date
 
@@ -57,6 +60,18 @@ _LEGAL_WORDS = {
 
 
 def _get_json(url: str) -> dict:
+    try:
+        return _fetch_json(url)
+    except urllib.error.HTTPError as e:
+        if e.code not in (403, 429, 500, 502, 503):
+            raise
+    except (urllib.error.URLError, http.client.HTTPException, ConnectionError, TimeoutError):
+        pass
+    time.sleep(1.5)  # die SEC drosselt bei vielen Abfragen: ein zweiter Versuch
+    return _fetch_json(url)
+
+
+def _fetch_json(url: str) -> dict:
     req = urllib.request.Request(url, headers={"User-Agent": config.SEC_USER_AGENT, "Accept-Encoding": "gzip"})
     with urllib.request.urlopen(req, timeout=60) as resp:
         body = resp.read()
