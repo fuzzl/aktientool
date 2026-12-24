@@ -1,5 +1,6 @@
 // Zugriff auf die API. Eigene Daten (Depot, Watchlist, Notizen, Alarme …) liegen im Browser (store.js); was davon in
 // Berechnungen des Servers einfließt (Korrekturen zur Handelbarkeit, eigene Holdings), geht als Kontext mit.
+import { notify } from "./pwa.js";
 import * as store from "./store.js";
 
 export class ApiError extends Error {
@@ -60,7 +61,7 @@ async function checkAlerts() {
     const items = Object.keys(changes).length ? store.updateAlerts(changes) : store.alertList();
     const triggered = items.filter((a) => changes[a.id]);
     if (triggered.length && store.notificationsOn()) {
-      try { new Notification(`Aktientool: ${triggered.length} Alarm${triggered.length > 1 ? "e" : ""}`, { body: triggered.map((a) => a.message).join("\n").slice(0, 400) }); } catch (e) { /* ohne Mitteilung */ }
+      notify(`Aktientool: ${triggered.length} Alarm${triggered.length > 1 ? "e" : ""}`, triggered.map((a) => a.message).join("\n").slice(0, 400));
     }
     if (triggered.length) document.dispatchEvent(new CustomEvent("alerts-changed"));
     return { triggered, status: store.alertStatus() };

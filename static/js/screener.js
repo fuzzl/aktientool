@@ -90,7 +90,10 @@ export async function renderScreener(root, listName, isCurrent, symbols = null) 
   let presets, watch, groups = [];
   const isWatch = listName === "Watchlist";
   try {
-    [presets, watch, groups] = await Promise.all([api.presets(), getWatchlist(), isWatch ? getGroups() : []]);
+    // Watchlist und eigene Liste liegen im Browser: ohne Verbindung fehlen nur die Vorlagen vom Server
+    const own = isWatch || listName === CUSTOM;
+    const lists = api.presets().catch((e) => { if (own && e.status === 0) return {}; throw e; });
+    [presets, watch, groups] = await Promise.all([lists, getWatchlist(), isWatch ? getGroups() : []]);
   } catch (e) {
     if (isCurrent()) root.innerHTML = `<div class="error-block">${esc(e.message)}</div>`;
     return;

@@ -21,7 +21,9 @@ const PANEL_KEY = "weltFilterZu";
 
 // Filterbereich eingeklappt? Die Wahl bleibt im Browser; während einer Tutorial-Tour ist er immer offen, weil die Tour darauf zeigt
 function readCollapsed() {
-  try { return localStorage.getItem(PANEL_KEY) === "1"; } catch (e) { return false; }
+  // Handy: anfangs zu, sonst liegt die Liste erst mehrere Bildschirme weiter unten
+  const start = window.matchMedia("(max-width: 640px)").matches;
+  try { const v = localStorage.getItem(PANEL_KEY); return v === null ? start : v === "1"; } catch (e) { return start; }
 }
 function saveCollapsed(on) {
   try { localStorage.setItem(PANEL_KEY, on ? "1" : "0"); } catch (e) { /* nur Komfort */ }

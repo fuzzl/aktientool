@@ -112,6 +112,12 @@ def index():
     return send_from_directory(config.STATIC_DIR, "index.html")
 
 
+@app.get("/sw.js")
+def service_worker():
+    # muss im Wurzelverzeichnis liegen, sonst gilt er nur für /static/ (auf Vercel liegt static/ ohnehin dort)
+    return static_files("sw.js")
+
+
 @app.get("/static/<path:path>")
 def static_files(path: str):
     resp = send_from_directory(config.STATIC_DIR, path)
