@@ -928,6 +928,8 @@ table.data td input.cell[type="date"] { width: 140px; }
 .import-box textarea { width: 100%; min-height: 110px; font: 13px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; padding: 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-1); }
 .import-preview { font-size: 13px; margin-top: 8px; }
 .import-preview .bad { font-weight: 550; }
+.import-preview > span { display: block; }
+.import-warn { margin: 6px 0 0; padding-left: 18px; color: var(--text-secondary); }
 /* mit Auswahlspalte vorn: Namen weiterhin linksbündig */
 table.data td.name, table.data th[data-key="name"] { text-align: left; }
 /* Weltauswahl etwas dichter, damit die Tabelle auf Laptop-Breite ohne seitliches Scrollen passt (dann bleibt der Kopf stehen) */

@@ -118,8 +118,8 @@ export const PAGE_TOURS = [
       { target: () => $("#ch-months")?.closest(".card"), optional: true, title: "Dividenden je Monat", text: "<p>Wann über das Jahr wie viel Dividende kommt – praktisch, wenn Sie Einnahmen planen.</p>" },
       { target: "#lots-box", optional: true, title: "Käufe korrigieren", text: `<p>Unter „Alle Käufe“ ändern Sie Stückzahl, Kurs, Datum oder Notiz eines Kaufs. Gelöschte Käufe holt
           „Rückgängig“ in der Meldung zurück; „Als CSV sichern“ speichert alle Käufe.</p>` },
-      { target: "#import-box", optional: true, title: "Aus einer Tabelle übernehmen", text: `<p>Viele Käufe auf einmal: Zeilen aus Excel oder einer CSV-Datei einfügen
-          (Ticker; Stück; Kaufkurs; Datum; Notiz). Das Tool prüft jede Zeile, bevor es etwas speichert.</p>` },
+      { target: "#import-box", optional: true, title: "Käufe übernehmen", text: `<p>Viele Käufe auf einmal: den Transaktionsexport von Trade Republic wählen oder Zeilen aus Excel oder einer CSV-Datei einfügen
+          (Ticker oder ISIN; Stück; Kaufkurs; Datum; Notiz). Das Tool prüft jede Zeile, bevor es etwas speichert.</p>` },
     ],
   },
   {

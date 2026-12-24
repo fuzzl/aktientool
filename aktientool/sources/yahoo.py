@@ -95,6 +95,21 @@ def search(query: str, limit: int = 10) -> list[dict]:
     return out
 
 
+# Handelsplätze in Euro zuerst: Xetra, dann die übrigen deutschen Börsen, Amsterdam, Paris, Mailand
+_EUR_EXCHANGES = ["GER", "FRA", "STU", "MUN", "DUS", "BER", "HAM", "AMS", "PAR", "MIL"]
+
+
+def by_isin(isin: str) -> dict | None:
+    """Ticker und Name zu einer ISIN, auch für ETFs, ETCs und Fonds (die Suche oben kennt nur Aktien)."""
+    res = yf.Search(isin, max_results=10, news_count=0, lists_count=0, recommended=0)
+    hits = [q for q in res.quotes if q.get("symbol") and q.get("quoteType") in ("EQUITY", "ETF", "MUTUALFUND")]
+    if not hits:
+        return None
+    hits.sort(key=lambda q: _EUR_EXCHANGES.index(q.get("exchange")) if q.get("exchange") in _EUR_EXCHANGES else len(_EUR_EXCHANGES))
+    q = hits[0]
+    return {"symbol": q["symbol"], "name": q.get("longname") or q.get("shortname") or q["symbol"]}
+
+
 def _statement(df: pd.DataFrame | None, mapping: dict[str, list[str]]) -> dict[str, dict]:
     """yfinance-Abschluss (Zeilen = Positionen, Spalten = Stichtage) -> {Stichtag: {Feld: Wert}}."""
     out: dict[str, dict] = {}
