@@ -5,3 +5,5 @@ data/
 .idea/
 graphify-out/
 data-workflow/
+.vercel
+.env*
