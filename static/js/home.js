@@ -169,7 +169,7 @@ async function paintCurve(box, lots, live, isCurrent) {
     const axis = C.timeAxis(t, span / 365);
     const short = (v) => new Date(v).toLocaleDateString("de-DE", { day: "numeric", month: "short" });
     return {
-      ...C.base(t), legend: { show: false }, grid: { left: 2, right: 2, top: 10, bottom: 2, containLabel: true },
+      ...C.base(t), legend: { show: false }, grid: { left: 18, right: 2, top: 10, bottom: 2, containLabel: true },
       tooltip: { ...C.base(t).tooltip, formatter: C.timeTooltip((v) => F.money(v, "€")) },
       xAxis: { ...axis, axisLine: { show: false }, splitNumber: 3, axisLabel: { ...axis.axisLabel, alignMinLabel: "left", alignMaxLabel: "right", ...(span < 100 ? { formatter: short } : {}) } },
       yAxis: C.valueAxis(t, { position: "right", splitNumber: 3 }),
