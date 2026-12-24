@@ -37,6 +37,7 @@ TTL_SEC_TICKERS = 7 * 24 * 3600
 TTL_FX = 24 * 3600
 TTL_WORLD = int(os.environ.get("AKTIENTOOL_TTL_WELT", 24 * 3600))
 TTL_NEWS = 30 * 60
+TTL_INTRADAY = 3 * 60  # Kurse im 5-Minuten-Takt für 1 Tag und 1 Woche im Kursdiagramm
 TTL_WIKI = 7 * 24 * 3600
 TTL_ESEF_LEI = 90 * 24 * 3600
 TTL_ESEF_FILINGS = 7 * 24 * 3600

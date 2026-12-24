@@ -103,6 +103,7 @@ export const api = {
   saveWatchGroups: (groups) => local(() => store.saveWatchGroups(groups)),
   quotes: (syms) => request("GET", `/api/quotes?s=${enc(syms.join(","))}`),
   priceHistory: (syms) => request("GET", `/api/verlauf?s=${enc(syms.join(","))}`),
+  intraday: (sym) => request("GET", `/api/tagesverlauf/${enc(sym)}`),
   live: (isins) => request("GET", `/api/live?i=${enc(isins.join(","))}`),
   fx: (ccys) => request("GET", `/api/fx?c=${enc(ccys.join(","))}`),
   underlying: (sym) => request("GET", `/api/basiswert/${enc(sym)}`),

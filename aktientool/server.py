@@ -412,6 +412,17 @@ def api_history():
         return jsonify(dict(zip(syms, pool.map(lambda s: _eur_closes(s, ccy.get(s), now.get(ccy.get(s))), syms))))
 
 
+@app.get("/api/tagesverlauf/<symbol>")
+def api_intraday(symbol: str):
+    """Kurse der letzten Woche im 5-Minuten-Takt in Euro, nach Börsentagen: [[Tag, [[Unix-ms, Kurs], …]], …]."""
+    sym = _symbol(symbol)
+    raw = cached(f"tagesverlauf_{sym}", config.TTL_INTRADAY, lambda: yahoo.intraday(sym))
+    if not raw["days"] or not raw["currency"]:
+        return jsonify([])
+    rates = fx.ToEur(raw["currency"]).at([d for d, _ in raw["days"]])
+    return jsonify([[d, [[t, float(f"{c * r:.6g}")] for t, c in rows]] for (d, rows), r in zip(raw["days"], rates) if r == r])
+
+
 def _day(ts) -> str | None:
     """Unix-Zeitstempel von Yahoo als Datum (JJJJ-MM-TT, UTC)."""
     if not isinstance(ts, (int, float)) or ts <= 0:

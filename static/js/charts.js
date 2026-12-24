@@ -53,6 +53,7 @@ export function disposeAll() {
 
 export function dateLabel(ms, spanYears) {
   const d = new Date(ms);
+  if (spanYears < 0.2) return `${d.getDate()}. ${MONTHS[d.getMonth()]}`;
   if (spanYears > 3) return String(d.getFullYear());
   return `${MONTHS[d.getMonth()]} ${String(d.getFullYear()).slice(2)}`;
 }

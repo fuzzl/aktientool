@@ -337,6 +337,20 @@ def daily_closes(symbol: str, period: str = "5y") -> list[list]:
     return [[_day(d), float(c)] for d, c in zip(idx, hist["Close"]) if pd.notna(c) and c > 0]
 
 
+def intraday(symbol: str, days: int = 7) -> dict:
+    """Kurse im 5-Minuten-Takt der letzten `days` Kalendertage: {"currency": …, "days": [[Börsentag, [[Unix-ms, Kurs], …]], …]}."""
+    ticker = yf.Ticker(symbol)
+    start = (pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=days - 1)).strftime("%Y-%m-%d")
+    hist = ticker.history(start=start, interval="5m", auto_adjust=False)
+    if hist is None or hist.empty:
+        return {"currency": None, "days": []}
+    out: dict[str, list] = {}
+    for ts, close in zip(hist.index, hist["Close"]):
+        if pd.notna(close) and close > 0:
+            out.setdefault(ts.strftime("%Y-%m-%d"), []).append([int(ts.timestamp() * 1000), float(close)])
+    return {"currency": (ticker.history_metadata or {}).get("currency"), "days": [[d, rows] for d, rows in out.items()]}
+
+
 def close_on(symbol: str, day: str) -> float | None:
     """Schlusskurs am Tag `day` (JJJJ-MM-TT) oder am letzten Handelstag davor, um Splits bereinigt."""
     end = pd.Timestamp(day) + pd.Timedelta(days=1)

@@ -905,7 +905,9 @@ function epsChart(el, p) {
 }
 
 // ---------------------------------------------------------------- Kurs
-const RANGES = [["1J", 1], ["3J", 3], ["5J", 5], ["10J", 10], ["20J", 20], ["Max", null]];
+// Kürzel, Jahre (null: alles), Name; 1T und 1W zeigen Kurse im 5-Minuten-Takt, die erst beim Antippen geladen werden
+const RANGES = [["1T", 0, "1 Tag"], ["1W", 0, "1 Woche"], ["1M", 1 / 12, "1 Monat"], ["1J", 1, "1 Jahr"], ["3J", 3, "3 Jahre"], ["Max", null, "Gesamter Zeitraum"]];
+const INTRADAY = ["1T", "1W"];
 
 function price(p) {
   const pr = p.price;
@@ -924,14 +926,16 @@ function price(p) {
     <p class="lead lean-hide" id="price-text"></p>
     <div class="card">
       <div class="toolbar">
-        <div class="segmented" id="range-seg" role="group" aria-label="Zeitraum">
-          ${RANGES.map(([l]) => `<button type="button" data-range="${l}">${l}</button>`).join("")}
+        <div class="segmented range-seg" id="range-seg" role="group" aria-label="Zeitraum">
+          ${RANGES.map(([l, , name]) => `<button type="button" data-range="${l}" title="${name}" aria-label="${name}">${l}</button>`).join("")}
         </div>
         <label class="check lean-hide"><input type="checkbox" id="log-toggle"> Logarithmische Skala</label>
         <span class="spacer"></span>
         <span class="muted lean-hide" style="font-size:13px">${unitNote(p, "day")} · Linien per Klick in der Legende ein- und ausblenden</span>
       </div>
+      <p class="day-line lean-only" id="price-sum"></p>
       <div class="chart" id="ch-price"></div>
+      <p class="muted" id="price-note" role="status"></p>
       ${foreign(p) && p.eur.history_start && pr.series.length && pr.series[0][0] < p.eur.history_start
         ? `<p class="muted" style="font-size:13px;margin:8px 0 0">Tägliche Wechselkurse ${esc(fx1(p))}/€ gibt es erst ab ${F.date(p.eur.history_start)};
           davor rechnet das Tool mit dem ersten bekannten Kurs.</p>` : ""}
@@ -980,7 +984,7 @@ function priceChart(root, p) {
   const sma = { 20: smaArray(closes, 20), 50: smaArray(closes, 50), 200: smaArray(closes, 200) };
   const last = t0[t0.length - 1];
   const span = (last - t0[0]) / YEAR;
-  let range = isLean() && span >= 1 ? "1J" : span >= 10 ? "10J" : "Max";
+  let range = span < 1 ? "Max" : isLean() || span < 3 ? "1J" : "3J";
   let log = false;
   const plain = isLean() && isBasic(); // Handy in der Basis-Ansicht: nur die Kurslinie, ohne Legende
   const selected = { Kurs: true, "Total Return": !plain, "20-Tage-Linie": false, "50-Tage-Linie": false, "200-Tage-Linie": !plain };
@@ -995,7 +999,51 @@ function priceChart(root, p) {
     return Math.max(0, i);
   };
 
+  // 1 Tag und 1 Woche: Kurse je Börsentag vom Server, verglichen mit dem Schlusskurs davor
+  let intra = null; // [[Tag, [[Zeit, Kurs], …]], …], "busy" oder "failed"
+  const clock = (ms) => new Date(ms).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+  const intraday = () => {
+    if (!Array.isArray(intra)) return null;
+    const days = range === "1T" ? intra.slice(-1) : intra;
+    const pts = days.flatMap(([, rows]) => rows);
+    const before = raw.findLast(([d]) => d < days[0][0]);
+    return { days, pts, base: before ? before[1] : pts[0][1] };
+  };
+  const loadIntraday = async () => {
+    if (Array.isArray(intra) || intra === "busy") return;
+    intra = "busy";
+    const res = p.currency === "EUR" ? await api.intraday(p.symbol).catch(() => []) : [];
+    intra = res.length ? res : "failed";
+    if (el.isConnected && INTRADAY.includes(range)) { describe(); chart.update(); }
+  };
+  // Zeitachse ohne Nächte und Wochenenden: Punkte liegen gleichmäßig nebeneinander
+  const buildIntraday = (t) => {
+    const d = intraday();
+    if (!d) return { ...C.base(t), xAxis: { show: false }, yAxis: { show: false }, series: [] };
+    const first = new Set(d.days.map(([, rows]) => rows[0][0]));
+    const hours = Math.max(1, Math.ceil((d.pts[d.pts.length - 1][0] - d.pts[0][0]) / 3600000 / 5));
+    const mark = (i) => {
+      const ms = d.pts[i][0];
+      if (range === "1W") return first.has(ms);
+      const at = new Date(ms);
+      return i > 0 && at.getMinutes() === 0 && at.getHours() % hours === 0;
+    };
+    const axis = C.categoryAxis(t, d.pts.map(([ms]) => ms));
+    return {
+      ...C.base(t),
+      grid: { ...C.base(t).grid, top: 16 },
+      legend: { show: false },
+      tooltip: { ...C.base(t).tooltip, formatter: ([x]) => (x ? `<div style="opacity:.7">${C.dateDE(d.pts[x.dataIndex][0])}, ${clock(d.pts[x.dataIndex][0])} Uhr</div><b>${F.money(x.value, p.currency)}</b>` : "") },
+      xAxis: { ...axis, boundaryGap: false, axisLabel: { ...axis.axisLabel, interval: mark, align: range === "1W" ? "left" : "center",
+        formatter: (ms) => (range === "1W" ? new Date(Number(ms)).toLocaleDateString("de-DE", { day: "numeric", month: "numeric" }) : clock(Number(ms))) } },
+      yAxis: C.valueAxis(t, { min: (v) => Math.min(v.min, d.base), max: (v) => Math.max(v.max, d.base) }),
+      series: [C.line("Kurs", d.pts.map(([, v]) => v), t.series[0], { markLine: { silent: true, symbol: "none", label: { show: false },
+        lineStyle: { color: t.muted, type: "dashed", width: 1 }, data: [{ yAxis: d.base }] } })],
+    };
+  };
+
   const build = (t) => {
+    if (INTRADAY.includes(range)) return buildIntraday(t);
     const i0 = startIndex();
     const k = closes[i0] / adj[i0];
     const pick = (arr, f = (v) => v) => t0.slice(i0).map((t, j) => [t, arr[i0 + j] == null ? null : f(arr[i0 + j])]);
@@ -1018,10 +1066,31 @@ function priceChart(root, p) {
   const chart = C.mount(el, build);
   chart.chart.on("legendselectchanged", (e) => Object.assign(selected, e.selected));
 
+  const sum = root.querySelector("#price-sum");
+  const note = root.querySelector("#price-note");
+  const showSum = (change, diff, label) => { sum.innerHTML = `${changePill(change)} <span>${diff >= 0 ? "+" : "−"}${F.money(Math.abs(diff), p.currency)} ${label}</span>`; };
+  const describeIntraday = () => {
+    const d = intraday();
+    if (!d) {
+      sum.innerHTML = text.innerHTML = "";
+      note.textContent = intra === "failed" ? "Für diesen Zeitraum gibt es gerade keine Kurse." : "Lade Kurse …";
+      return;
+    }
+    const now = d.pts[d.pts.length - 1];
+    const change = now[1] / d.base - 1;
+    const day = F.date(d.days[d.days.length - 1][0]);
+    const today = new Date().toLocaleDateString("sv-SE") === d.days[d.days.length - 1][0];
+    showSum(change, now[1] - d.base, range === "1W" ? "in 1 Woche" : today ? "heute" : `am ${day.slice(0, 6)}`);
+    note.textContent = `${range === "1T" ? "Gestrichelt: Schlusskurs am Handelstag davor" : "Gestrichelt: Schlusskurs vor einer Woche"} · Börsenkurse von Yahoo, verzögert, Stand ${day.slice(0, 6)}, ${clock(now[0])} Uhr`;
+    text.innerHTML = `${range === "1W" ? "In der letzten Woche" : today ? "Heute" : `Am ${day}`} hat die ${esc(p.name)} Aktie ${F.pct(Math.abs(change), 1)} ${change >= 0 ? "zugelegt" : "verloren"}.`;
+  };
   const describe = () => {
+    if (INTRADAY.includes(range)) { describeIntraday(); return; }
+    note.textContent = "";
     const i0 = startIndex();
     const yrs = (last - t0[i0]) / YEAR;
     const change = closes[closes.length - 1] / closes[i0] - 1;
+    showSum(change, closes[closes.length - 1] - closes[i0], { "1M": "in 1 Monat", "1J": "in 1 Jahr", "3J": "in 3 Jahren" }[range] || "insgesamt");
     const pa = yrs > 0.9 ? Math.pow(1 + change, 1 / yrs) - 1 : null;
     const tr = adj[adj.length - 1] / adj[i0] - 1;
     const trPa = yrs > 0.9 ? Math.pow(1 + tr, 1 / yrs) - 1 : null;
@@ -1035,6 +1104,7 @@ function priceChart(root, p) {
     const b = e.target.closest("button[data-range]");
     if (!b) return;
     range = b.dataset.range;
+    if (INTRADAY.includes(range)) { if (intra === "failed") intra = null; loadIntraday(); }
     paintSeg(); describe(); chart.update();
   });
   root.querySelector("#log-toggle").addEventListener("change", (e) => { log = e.target.checked; chart.update(); });

@@ -129,3 +129,17 @@ def test_sec_gets_a_second_try_but_not_for_missing_pages(monkeypatch):
     codes[:] = [404]
     with pytest.raises(urllib.error.HTTPError):
         sec._get_json("x")
+
+
+def test_intraday_is_grouped_by_trading_day_and_converted(monkeypatch):
+    raw = {"currency": "USD", "days": [["2026-06-08", [[1000, 10.0], [2000, 11.0]]], ["2026-06-09", [[3000, 12.0]]]]}
+    monkeypatch.setattr(server, "cached", lambda key, ttl, load, refresh=False: load())
+    monkeypatch.setattr(yahoo, "intraday", lambda sym: raw)
+    monkeypatch.setattr(fx, "eur_quotes", lambda c: {"USD": {"rate": 0.5, "change": 0.0}})
+    monkeypatch.setattr(fx, "eur_history", lambda c: [["2026-06-08", 0.8]])
+    client = server.app.test_client()
+    res = client.get("/api/tagesverlauf/MSFT").get_json()
+    assert [d for d, _ in res] == ["2026-06-08", "2026-06-09"]
+    assert res[1][1] == [[3000, 6.0]]
+    raw["days"] = []
+    assert client.get("/api/tagesverlauf/MSFT").get_json() == []
