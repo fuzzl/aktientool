@@ -71,6 +71,8 @@ async function route() {
 
 window.addEventListener("hashchange", route);
 document.addEventListener("pull-refresh", route); // Handy: nach unten gezogen
+// In der Suche gemerkt: Startseite neu aufbauen; Listen und Profil zeichnen sich selbst neu (watch.js)
+document.addEventListener("search-watched", () => { if (!parseHash().parts.length) route(); });
 
 // ---- „? Tour“: Kurz-Tour für die aktuelle Seite (pagetours.js); ein Punkt zeigt, dass sie noch nicht gemacht ist
 const tourBtn = document.getElementById("tour-btn");

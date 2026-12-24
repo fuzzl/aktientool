@@ -9,7 +9,7 @@ import { recall, remember, standLine } from "./merken.js";
 import { isBasic, isLean } from "./mode.js";
 import { stockRow, tableToggle } from "./rows.js";
 import { toast } from "./toast.js";
-import { flipWatch } from "./watch.js";
+import { flipWatch, onSearchWatch } from "./watch.js";
 import { childrenOf, clone, flatten, getGroups, groupsOf, openAssign, openManage, pathLabel, saveGroups, saveWithUndo, symbolsIn, topAncestor, ungrouped,
   descendantIds } from "./watchgroups.js";
 import { mergeGroups, parseWatchCsv } from "./watchimport.js";
@@ -459,6 +459,10 @@ export async function renderScreener(root, listName, isCurrent, symbols = null) 
     if (state.sortKey === th.dataset.key) state.sortDir *= -1;
     else { state.sortKey = th.dataset.key; state.sortDir = th.dataset.key === "name" || th.dataset.key === "country" || th.dataset.key === "debt_years" ? 1 : -1; }
     paint();
+  });
+  onSearchWatch(isCurrent, (set) => {
+    watch = set;
+    if (isWatch) { paintGroupBar(); load([...watch]); } else paint();
   });
   $("#rows").addEventListener("click", async (e) => {
     const b = e.target.closest("button[data-watch]");

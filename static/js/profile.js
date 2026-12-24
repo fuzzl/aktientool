@@ -14,7 +14,7 @@ import { remember } from "./recent.js";
 import { amt, changePill } from "./rows.js";
 import { toast } from "./toast.js";
 import { discText, freshness, per100, renderHistory, reportFreshness, reportOld, usualBadge } from "./trusts.js";
-import { flipWatch } from "./watch.js";
+import { flipWatch, onSearchWatch } from "./watch.js";
 import { getGroups, groupsOf, openAssign, pathLabel } from "./watchgroups.js";
 
 // „Auf einen Blick“ und „Scores & Nachrichten“ stehen vor der Abschnittsnavigation, die übrigen darunter in dieser Reihenfolge
@@ -1855,6 +1855,7 @@ async function wire(root, p, isCurrent) {
     try { await flipWatch(p.symbol, p.name, paintWatch); } catch (e) { toast(e.message, { kind: "bad" }); } finally { watchBtn.disabled = false; }
   };
   watchBtn.addEventListener("click", flip);
+  onSearchWatch(isCurrent, (set) => paintWatch(set.has(p.symbol)));
   getWatchlist().then((set) => paintWatch(set.has(p.symbol))).catch(() => {});
   browseKeys(p.symbol, {
     m: flip,

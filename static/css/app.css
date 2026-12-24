@@ -1521,3 +1521,9 @@ html[data-lean] { overscroll-behavior-y: contain; }
 .stand { display: flex; align-items: center; gap: 6px; min-height: 18px; margin: 2px 0 0; font-size: 13px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 #depot-body .stand { justify-content: center; margin: 0 0 6px; }
 #lean-rows .stand { margin: 8px 0 2px; }
+/* Suche: Vorschlag direkt merken */
+.search-results li:has(.star) { align-items: center; }
+.search-results .star { flex: none; align-self: stretch; margin: -8px -6px -8px 0; padding: 0 10px; font-size: 18px; }
+@media (max-width: 640px) { .search-results .star { margin: -12px -6px -12px -4px; min-width: 44px; min-height: 44px; font-size: 22px; } }
+@media (min-width: 641px) { .topbar .search-results { right: auto; width: max(100%, 420px); max-width: calc(100vw - 32px); } }
+@media (max-width: 640px) { .search-results li:has(.star) .sym { min-width: 64px; } }
