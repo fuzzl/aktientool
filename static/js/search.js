@@ -1,9 +1,12 @@
 // Suche mit Vorschlägen (Kopfzeile, Startseite und Eingabefelder für Ticker)
-import { api } from "./api.js";
+import { api, getWatchlist } from "./api.js";
 import { NOT_TR_TAG } from "./broker.js";
 import { escapeHtml } from "./format.js";
 import { recent } from "./recent.js";
+import { toast } from "./toast.js";
+import { flipWatch } from "./watch.js";
 
+// Öffnet die Suche Profile, lässt sich jeder Vorschlag per Stern merken; ist sie danach zu, meldet „search-watched“ die Änderung.
 // onPick: statt das Profil zu öffnen, wird der gewählte Ticker übergeben (z. B. im Depot-Formular)
 export function attachSearch(input, list, onPick = null) {
   let items = [];
@@ -11,8 +14,17 @@ export function attachSearch(input, list, onPick = null) {
   let active = -1;
   let timer = null;
   let seq = 0;
+  let watch = new Set();
+  let changed = false;
 
   const close = () => { list.hidden = true; active = -1; };
+  const announce = () => { if (changed && list.hidden) { changed = false; document.dispatchEvent(new CustomEvent("search-watched")); } };
+  const star = (it) => {
+    if (onPick) return "";
+    const on = watch.has(it.symbol);
+    const label = `${it.name || it.symbol}: ${on ? "aus Watchlist entfernen" : "zur Watchlist"}`;
+    return `<button type="button" class="star ${on ? "on" : ""}" tabindex="-1" aria-pressed="${on}" aria-label="${escapeHtml(label)}" title="${on ? "Aus Watchlist entfernen" : "Zur Watchlist"}">${on ? "★" : "☆"}</button>`;
+  };
   const go = (sym) => {
     close();
     if (onPick) { onPick(sym); return; }
@@ -23,14 +35,16 @@ export function attachSearch(input, list, onPick = null) {
       <li role="option" data-i="${i}" aria-selected="${i === active}">
         <span class="sym">${escapeHtml(it.symbol)}</span>
         <span>${escapeHtml(it.name)}${it.tr === false ? NOT_TR_TAG : ""}</span>
-        <span class="ex">${escapeHtml(it.exchange || "")}</span>
+        <span class="ex">${escapeHtml(it.exchange || "")}</span>${star(it)}
       </li>`).join("");
     list.hidden = items.length === 0;
   };
 
   // leeres Feld: die zuletzt angesehenen Aktien zum schnellen Wiederfinden
-  const showRecent = () => {
+  const showRecent = async () => {
     if (input.value.trim()) return;
+    if (!onPick) watch = await getWatchlist().catch(() => watch);
+    if (input.value.trim() || document.activeElement !== input) return;
     items = recent().map((r) => ({ symbol: r.symbol, name: r.name, exchange: "" }));
     heading = "Zuletzt angesehen";
     active = -1;
@@ -47,6 +61,7 @@ export function attachSearch(input, list, onPick = null) {
       const my = ++seq;
       try {
         const res = await api.search(q);
+        if (!onPick) watch = await getWatchlist().catch(() => watch);
         if (my !== seq) return;
         items = res;
         heading = "";
@@ -72,8 +87,24 @@ export function attachSearch(input, list, onPick = null) {
     }
   });
   list.addEventListener("mousedown", (e) => {
+    if (e.target.closest(".star")) { e.preventDefault(); return; } // Feld behält den Fokus, die Liste bleibt offen
     const li = e.target.closest("li[data-i]");
     if (li) { e.preventDefault(); go(items[Number(li.dataset.i)].symbol); }
   });
-  input.addEventListener("blur", () => setTimeout(close, 150));
+  list.addEventListener("click", async (e) => {
+    const b = e.target.closest(".star");
+    if (!b) return;
+    const it = items[Number(b.closest("li").dataset.i)];
+    b.disabled = true;
+    try {
+      // läuft auch nach „Rückgängig“ in der Meldung
+      await flipWatch(it.symbol, it.name, async () => {
+        watch = await getWatchlist();
+        changed = true;
+        if (!list.hidden) paint();
+        announce();
+      });
+    } catch (err) { b.disabled = false; toast(err.message, { kind: "bad" }); }
+  });
+  input.addEventListener("blur", () => setTimeout(() => { if (document.activeElement === input) return; close(); announce(); }, 150));
 }

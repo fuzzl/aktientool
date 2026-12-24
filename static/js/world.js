@@ -12,7 +12,7 @@ import { avatar, scorePill, tableToggle } from "./rows.js";
 import { cancelRestore } from "./nav.js";
 import { removeFilter, restoreFilter, saveFilter, savedFilters } from "./savedfilters.js";
 import { toast } from "./toast.js";
-import { flipWatch } from "./watch.js";
+import { flipWatch, onSearchWatch } from "./watch.js";
 
 const esc = F.escapeHtml;
 const PAGE = 100;
@@ -1110,6 +1110,7 @@ export async function renderWorld(root, params, isCurrent) {
     const symbols = e.currentTarget.dataset.symbols;
     if (symbols) location.hash = `#/screener?list=${encodeURIComponent(CUSTOM)}&symbols=${encodeURIComponent(symbols)}`;
   });
+  onSearchWatch(isCurrent, (set) => { watch = set; paint(); });
   $("#w-rows").addEventListener("click", async (e) => {
     const b = e.target.closest("button[data-watch]");
     if (!b) return;

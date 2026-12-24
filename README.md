@@ -129,6 +129,7 @@ Tutorial-Seite (`#/tutorial?teil=touren`). Erledigte Touren bleiben im Browser u
 | Funktion | Inhalt |
 | --- | --- |
 | Tastenkürzel | `/` oder ⌘ K springt in die Suche, `?` zeigt alle Kürzel (auch „Mehr“ → Tastenkürzel), `g` und ein Buchstabe wechselt die Seite (`g w` Weltauswahl, `g l` Watchlist, `g d` Depot, `g h` Übersicht …). Im Profil: ← → blättern, `b` zurück zur Liste, `m` Watchlist an/aus, `n` Notizen. In der Weltauswahl: `f` Filter ein/aus, `s` Suchfeld. Kürzel greifen nicht, solange man in ein Feld tippt (`static/js/keys.js`) |
+| Stern in der Suche | Jeder Vorschlag der Suche in Kopfzeile und Startseite lässt sich per ☆ merken, ohne das Profil zu öffnen; die Liste bleibt dabei offen (`search.js`) |
 | Zuletzt angesehen | Die Suche zeigt bei leerem Feld die zuletzt geöffneten Profile, die Startseite eine Zeile mit ihnen (localStorage, `recent.js`) |
 | Blättern im Profil | Wer ein Profil aus einer Liste öffnet (Weltauswahl, Screener, Watchlist, Depot, Startseite, Vergleich), sieht über dem Profil „‹ vorige · 3 von 57 · nächste ›“ und „← Liste“. Blättern ersetzt den Verlaufseintrag, „Zurück“ führt also direkt zur Liste; dort springt das Tool an die Zeile der zuletzt angesehenen Aktie (`browse.js`) |
 | Zurück an dieselbe Stelle | Zurück, Vor und Neuladen stellen die Scroll-Position jeder Seite wieder her, auch wenn ihre Daten erst nachladen; „Weitere 100 anzeigen“ der Weltauswahl steht dafür in der Adresse (`n=300`). Jeder Verlaufseintrag hat dazu eine Kennung in `history.state` (`nav.js`, sessionStorage) |
