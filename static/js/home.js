@@ -7,6 +7,7 @@ import * as F from "./format.js";
 import { term } from "./glossary.js";
 import { introSeen, openIntro } from "./intro.js";
 import { amountsHidden, eyeButton, isBasic, isLean } from "./mode.js";
+import { isToday, recall, remember, standLine } from "./merken.js";
 import { clearRecent, recent } from "./recent.js";
 import * as C from "./charts.js";
 import { amt, changePill, stockRow } from "./rows.js";
@@ -127,45 +128,82 @@ export async function renderHome(root, isCurrent) {
   const depotSyms = [...new Set(lots.map((l) => l.symbol))];
   const symbols = [...new Set([...depotSyms, ...watch])];
   // Kurse (inkl. Termine) und Kennzahlen der Weltauswahl je eine Sammelabfrage: schnell, ohne einzelne Profile zu laden
+  const wanted = isLean() && lots.length ? [...new Set([INDEX, ...symbols])].slice(0, QUOTES_MAX) : symbols.slice(0, QUOTES_MAX);
+  const show = (live, worldRows, stand, history) => {
+    const movers = paintDepot(emptied($("#h-depot")), lots, live, worldRows, stand);
+    if (isLean() && lots.length) {
+      paintMovers($("#h-movers"), !stand || isToday(stand.at) ? movers : []);
+      paintCurve($("#h-curve"), lots, live, isCurrent, history);
+    }
+    paintDates(emptied($("#h-dates")), symbols, live, worldRows, new Set(depotSyms));
+    paintWatch($("#h-watch-body"), [...watch], live, worldRows);
+  };
+  // Handy: zuerst der zuletzt geladene Stand (mit Uhrzeit), die neuen Kurse ersetzen ihn
+  const spanSyms = isLean() && lots.length ? await curveSymbols() : [];
+  const old = isLean() && symbols.length ? recall("kurse", wanted) : null;
+  const oldWorld = old ? recall("welt", symbols).data : {};
+  const known = old && !depotSyms.some((s) => old.missing.includes(s)) && Object.keys(old.data).length > 0;
+  const asMap = (rows) => new Map(rows.map((q) => [q.symbol, q]));
+  if (known) show(asMap(Object.values(old.data)), oldWorld, { at: old.at, state: "busy" }, recall("verlauf", spanSyms).data);
+  if (isLean() && !lots.length && !watch.size && !introSeen()) openIntro();
+  if (isLean() && lots.length) { if (standingDue()) paintStanding($("#h-backup")); else paintBackup($("#h-backup")); }
+  // Verläufe ändern sich nur einmal am Tag; der heutige Kurs kommt aus den Kursen
+  const oldHistory = recall("verlauf", spanSyms);
+  const stale = !spanSyms.length ? [] : oldHistory.missing.length || Date.now() - oldHistory.at > 3600000 || !isToday(oldHistory.at) ? spanSyms : [];
+  const historyLoad = stale.length ? api.priceHistory(stale).then((h) => { remember("verlauf", h); return h; }).catch(() => null) : Promise.resolve(oldHistory.data);
   const [quotes, worldRows] = await Promise.all([
-    symbols.length ? api.quotes(isLean() && lots.length ? [...new Set([INDEX, ...symbols])].slice(0, QUOTES_MAX) : symbols.slice(0, QUOTES_MAX)).catch(() => []) : [],
-    symbols.length ? api.worldStocks(symbols).catch(() => ({})) : {},
+    symbols.length ? api.quotes(wanted).catch(() => null) : [],
+    symbols.length ? api.worldStocks(symbols).catch(() => null) : {},
   ]);
   if (!isCurrent()) return;
-  const live = new Map(quotes.map((q) => [q.symbol, q]));
-  const movers = paintDepot($("#h-depot"), lots, live, worldRows);
-  if (isLean() && !lots.length && !watch.size && !introSeen()) openIntro();
-  if (isLean() && lots.length) {
-    paintMovers($("#h-movers"), movers);
-    if (standingDue()) paintStanding($("#h-backup")); else paintBackup($("#h-backup"));
-    paintCurve($("#h-curve"), lots, live, isCurrent);
-  }
-  paintDates($("#h-dates"), symbols, live, worldRows, new Set(depotSyms));
-  paintWatch($("#h-watch-body"), [...watch], live, worldRows);
+  const fresh = quotes?.length > 0;
+  if (fresh && isLean()) remember("kurse", Object.fromEntries(quotes.map((q) => [q.symbol, q])));
+  if (worldRows && isLean()) remember("welt", worldRows);
+  const live = !fresh && known ? asMap(Object.values(old.data)) : asMap(quotes || []);
+  const rows = worldRows || oldWorld;
+  const stand = !isLean() || !symbols.length ? null : fresh ? { at: Date.now(), state: "ok" } : known ? { at: old.at, state: "failed" } : null;
+  show(live, rows, stand, stale.length ? oldHistory.data : await historyLoad);
+  if (!stale.length) return;
+  const history = await historyLoad;
+  if (isCurrent()) paintCurve($("#h-curve"), lots, live, isCurrent, history || oldHistory.data, true);
+}
+
+// Karte bis auf die Überschrift leeren; die Zeichenfunktionen ersetzen den Platzhalter
+function emptied(card) {
+  C.unmountWithin(card);
+  while (card.lastElementChild && !card.lastElementChild.matches(".chart-title")) card.lastElementChild.remove();
+  card.insertAdjacentHTML("beforeend", loadingLine("Lade Kurse …"));
+  return card;
+}
+
+// Ticker für die Wertkurve: Aktien im Depot zuerst, falls die Abfrage an ihre Grenze kommt, dann verkaufte
+async function curveSymbols() {
+  const spans = await api.depotSpans();
+  spans.sort((a, b) => Boolean(a.to) - Boolean(b.to));
+  return [...new Set([INDEX, ...spans.map((l) => l.symbol)])].slice(0, QUOTES_MAX);
 }
 
 // ---------------------------------------------------------------- Handy: Wertkurve des Depots mit Zeiträumen
 const RANGE_KEY = "handyZeitraum";
 const RANGE_TEXT = { "1W": "in 1 Woche", "1M": "in 1 Monat", "6M": "in 6 Monaten", "1J": "in 1 Jahr", Max: "insgesamt" };
 const VERSUS_KEY = "handyVergleichslinie";
-async function paintCurve(box, lots, live, isCurrent) {
+// history: bisher bekannte Verläufe; final: mehr kommt nicht (sonst bleibt der Platz bis dahin frei)
+async function paintCurve(box, lots, live, isCurrent, history, final = false) {
+  if (!box) return;
   const seg = (range) => `<div class="segmented range-seg" role="group" aria-label="Zeitraum">${RANGES.map(([k]) =>
     `<button type="button" data-range="${k}" aria-pressed="${k === range}">${k}</button>`).join("")}</div>`;
   let range = "1J";
   try { if (RANGE_TEXT[localStorage.getItem(RANGE_KEY)]) range = localStorage.getItem(RANGE_KEY); } catch (e) { /* nur Komfort */ }
   let versus = "msci";
   try { if (localStorage.getItem(VERSUS_KEY) === "cost") versus = "cost"; } catch (e) { /* nur Komfort */ }
-  let history;
-  let spans;
-  let dividends;
-  try {
-    [spans, dividends] = await Promise.all([api.depotSpans(), api.depotDividends()]);
-    spans.sort((a, b) => Boolean(a.to) - Boolean(b.to)); // Aktien im Depot zuerst, falls die Abfrage an ihre Grenze kommt
-    history = await api.priceHistory([...new Set([INDEX, ...spans.map((l) => l.symbol)])].slice(0, QUOTES_MAX)); } catch (e) {
-    if (isCurrent()) box.innerHTML = '<p class="muted dash-note">Der Verlauf ist gerade nicht verfügbar.</p>';
+  const [spans, dividends] = await Promise.all([api.depotSpans(), api.depotDividends()]);
+  if (!isCurrent() || !box.isConnected) return;
+  if (!Object.keys(history).length) {
+    if (final) box.innerHTML = '<p class="muted dash-note">Der Verlauf ist gerade nicht verfügbar.</p>';
     return;
   }
-  if (!isCurrent()) return;
+  if (!final && spans.some((l) => !l.to && !history[l.symbol])) return; // für neue Aktien fehlt der Verlauf noch
+  C.unmountWithin(box);
   const eur = (l) => (l.currency === "EUR" ? 1 : live.get(l.symbol)?.eur_rate ?? 1);
   const prices = new Map([...live].filter(([, q]) => q.currency === "EUR" && F.isNum(q.price)).map(([s, q]) => [s, q.price]));
   const { points, missing } = depotSeries(spans.map((l) => ({ ...l, cost: l.cost * eur(l) })), history, prices, Date.now(), dividends);
@@ -216,8 +254,9 @@ async function paintCurve(box, lots, live, isCurrent) {
     box.querySelector("#h-chart").setAttribute("aria-label", `Wertentwicklung des Depots ${RANGE_TEXT[range]}: ${F.signedPct(pct, 1)}`);
   };
   sum();
-  const chart = C.mount(box.querySelector("#h-chart"), build);
-  const onAmounts = () => { if (isCurrent()) chart.update(); else document.removeEventListener("amounts-changed", onAmounts); };
+  const chartEl = box.querySelector("#h-chart");
+  const chart = C.mount(chartEl, build);
+  const onAmounts = () => { if (isCurrent() && chartEl.isConnected) chart.update(); else document.removeEventListener("amounts-changed", onAmounts); };
   document.addEventListener("amounts-changed", onAmounts);
   box.querySelector(".range-seg").addEventListener("click", (e) => {
     const b = e.target.closest("[data-range]");
@@ -274,15 +313,15 @@ function paintMovers(card, movers) {
   const list = movers.filter((m) => F.isNum(m.change) && Math.abs(m.change) >= 0.0005).sort((a, b) => b.change - a.change);
   const up = list.filter((m) => m.change > 0).slice(0, 3);
   const down = list.filter((m) => m.change < 0).slice(-3).reverse();
+  card.hidden = !list.length;
   if (!list.length) return;
   const rows = (title, items) => (items.length ? `<p class="dash-sub">${title}</p><div class="srows">${items.map((m) => stockRow({ symbol: m.sym, name: m.name,
     subHtml: `${amt(`${m.dayEur >= 0 ? "+" : "−"}${F.money(Math.abs(m.dayEur), "€")}`)} im Depot`, value: F.money(m.price, "€"), change: m.change })).join("")}</div>` : "");
   card.innerHTML = `<div class="chart-title"><h2>Heute im Depot</h2><a href="#/depot">Alle →</a></div>${rows("Gewinner", up)}${rows("Verlierer", down)}`;
-  card.hidden = false;
 }
 
 // ---------------------------------------------------------------- Depot: Wert, Veränderung heute und seit Kauf
-function paintDepot(card, lots, live, worldRows) {
+function paintDepot(card, lots, live, worldRows, stand) {
   const body = card.querySelector(".dash-loading") || card.lastElementChild;
   if (!lots.length) {
     body.outerHTML = `<div class="dash-empty"><p class="muted">Noch keine Positionen. Erfassen Sie Ihre Käufe, dann sehen Sie hier jeden Tag
@@ -315,7 +354,8 @@ function paintDepot(card, lots, live, worldRows) {
   const top = movers.filter((m) => F.isNum(m.change)).sort((a, b) => Math.abs(b.dayEur) - Math.abs(a.dayEur)).slice(0, 3);
   body.outerHTML = `
     <div class="dash-big">${amt(F.big(value, "€"))}</div>
-    <p class="day-line lean-only">${changePill(dayPct)} <span>${amt(signedMoney(day))} heute</span></p>
+    ${standLine(stand)}
+    <p class="day-line lean-only">${changePill(dayPct)} <span>${amt(signedMoney(day))} ${!stand || isToday(stand.at) ? "heute" : "am letzten Tag"}</span></p>
     <dl class="dash-list lean-hide">
       <div><dt>heute</dt><dd class="${day >= 0 ? "good" : "bad"}">${signedMoney(day)} (${F.signedPct(dayPct, 1)})</dd></div>
       <div><dt>seit Kauf</dt><dd class="${pl >= 0 ? "good" : "bad"}">${signedMoney(pl)} (${F.signedPct(cost ? pl / cost : null, 1)})</dd></div>

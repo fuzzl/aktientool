@@ -7,6 +7,7 @@ import * as C from "./charts.js";
 import { csvNum, downloadCsv, parseCsv, today } from "./csv.js";
 import * as F from "./format.js";
 import { term } from "./glossary.js";
+import { isToday, recall, remember, standLine } from "./merken.js";
 import { amountsHidden, eyeButton, isBasic, isLean } from "./mode.js";
 import { amt, avatar, changePill, stockRow, tableToggle } from "./rows.js";
 import { attachSearch } from "./search.js";
@@ -117,6 +118,7 @@ export async function renderDepot(root, params, isCurrent) {
   let moves = []; // Buchungen aus Trade Republic (Käufe, Verkäufe, Dividenden)
   const rows = new Map(); // Kennzahlen je Ticker (bleiben bei Änderungen an den Käufen erhalten)
   const live = new Map(); // aktuelle Kurse je Ticker
+  let stand = null; // Zeitpunkt der angezeigten Kurse (Handy)
   const world = new Map(); // Land und Sektor laut Weltauswahl, bis die Kennzahlen da sind
   let lotsOpen = false; // „Alle Käufe“ aufgeklappt
   let importOpen = false;
@@ -132,13 +134,32 @@ export async function renderDepot(root, params, isCurrent) {
     if (!alive()) return;
     const missing = [...new Set(lots.map((l) => l.symbol))].filter((s) => !rows.has(s));
     if (!missing.length) { paint(); return; }
+    // Handy: zuerst der zuletzt geladene Stand (mit Uhrzeit), die neuen Kurse ersetzen ihn
+    let known = false;
+    if (isLean()) {
+      const old = recall("kurse", missing);
+      known = !old.missing.length;
+      if (known) {
+        for (const [sym, q] of Object.entries(old.data)) live.set(sym, q);
+        for (const [sym, w] of Object.entries(recall("welt", missing).data)) world.set(sym, { country: w.country_name, sector: w.sector });
+        stand = { at: Math.min(old.at, stand?.at ?? Infinity), state: "busy" };
+      }
+    }
     if (!body.querySelector(".grid.tiles")) body.innerHTML = '<div class="loading-block"><div class="spinner"></div>Lade Kurse und Kennzahlen …</div>';
     // Kurse, Kennzahlen und (Handy) Land und Sektor aus der Weltauswahl gleichzeitig holen; gezeichnet wird ab den Kursen
-    let priced = false;
+    let priced = known;
     const paintLater = debounce(() => alive() && priced && paint(), 200);
     const summaries = loadSummaries(missing, (sym, r) => { rows.set(sym, r); paintLater(); }, alive, { stale: true });
-    if (isLean()) api.worldStocks(missing).then((r) => { for (const [sym, w] of Object.entries(r)) world.set(sym, { country: w.country_name, sector: w.sector }); paintLater(); }).catch(() => {});
-    try { for (const q of await api.quotes(missing)) live.set(q.symbol, q); } catch (e) { /* ohne Live-Kurse: Kurse aus dem Profil */ }
+    if (known) paint();
+    if (isLean()) api.worldStocks(missing).then((r) => { remember("welt", r); for (const [sym, w] of Object.entries(r)) world.set(sym, { country: w.country_name, sector: w.sector }); paintLater(); }).catch(() => {});
+    try {
+      const fresh = await api.quotes(missing);
+      for (const q of fresh) live.set(q.symbol, q);
+      if (isLean() && fresh.length) {
+        remember("kurse", Object.fromEntries(fresh.map((q) => [q.symbol, q])));
+        stand = { at: Date.now(), state: "ok" };
+      } else if (known) stand.state = "failed";
+    } catch (e) { if (known) stand.state = "failed"; /* ohne Live-Kurse: Kurse aus dem Profil */ }
     priced = true;
     if (alive() && (rows.size || (isLean() && live.size))) paint(); // Handy: Wert und Positionen sofort, Kennzahlen kommen nach
     await summaries;
@@ -228,7 +249,8 @@ export async function renderDepot(root, params, isCurrent) {
       <section class="card lean-only" data-v="wert">
         <div class="ring-box"><div class="ring" id="ch-ring" role="img" aria-label="Verteilung des Depots"></div>
           <div class="ring-mid"><small>Depotwert</small><b>${amt(F.big(total, "€"))}</b>${changePill(cost ? pl / cost : null)}</div></div>
-        <dl class="dash-list">${line("heute", day, total != null && day != null ? total - day : null)}${line("seit Kauf", pl, cost)}</dl>
+        ${standLine(stand)}
+        <dl class="dash-list">${line(!stand || isToday(stand.at) ? "heute" : "letzter Tag", day, total != null && day != null ? total - day : null)}${line("seit Kauf", pl, cost)}</dl>
         ${overall(pl)}
         <div class="segmented wide" id="ring-seg" role="group" aria-label="Verteilung nach">${RING.map(([k, l]) => `<button type="button" data-ring="${k}" aria-pressed="${k === ringKey}">${l}</button>`).join("")}</div>
         <div id="ring-list"></div>
