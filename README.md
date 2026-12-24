@@ -56,7 +56,12 @@ Wahl gilt auf dem Handy die Basis-Ansicht. Während der Touren erscheint die vol
 
 Aussehen dort wie eine iOS-App (eigene Farben unter `:root[data-lean]`). Der Start zeigt die Wertkurve des Depots: Der Server
 liefert unter `/api/verlauf` nur Kursverläufe in Euro, die Rechnung mit Käufen und Stückzahlen läuft im Browser (`verlauf.js`).
-Ganz verkaufte Aktien fehlen in der Kurve, weil das Depot nur offene Käufe kennt.
+Verkaufte Aktien aus dem Trade-Republic-Export zählen bis zum Verkauf mit.
+
+Seiten für den großen Bildschirm (Trusts & Holdings, Screener, Score-Check, Tutorial) bietet das Handy nicht an (`LAPTOP_ONLY` in
+`mobile.js`); statt des Tutorials gibt es drei Karten (`intro.js`). Vergleich, Termine, Lexikon und Alarme haben dort eine eigene
+Darstellung. Das Auge verbirgt Geldbeträge und Stückzahlen (`amt()` in `rows.js`), nach unten ziehen lädt neu, und das Aktienprofil
+zeigt die eigene Position. Fonds und Kryptowerte (`kind` im Profil) erscheinen ohne Bewertung und Scores.
 In der Weltauswahl steht je Aktie eine Zeile mit Score und dem Wert, nach dem sortiert ist; Filter, Status und die volle
 Tabelle mit Mehrfachauswahl und CSV liegen hinter „Filter“, „?“ und „Alle Kennzahlen als Tabelle“.
 
@@ -74,6 +79,11 @@ Seite im Standardbrowser (`AKTIENTOOL_BROWSER=1`). Läuft das Tool schon, öffne
 solange das Tool laufen soll. Fürs Handy ist die Online-Fassung gedacht (siehe oben).
 
 ## Was das Tool kann
+
+**Buchungen aus Trade Republic** (`static/js/buchungen.js`): Käufe, Verkäufe und Dividenden aus dem Export liegen als Buchungen im Browser
+(Bereich „buchungen“), erkannt an ihrer Kennung; offene Käufe, realisierte Gewinne und Haltezeiten entstehen daraus nach FIFO. Ein
+neuer Export ergänzt nur, was fehlt. Von Hand erfasste Käufe bleiben davon getrennt. Änderungen an importierten Käufen stehen als
+Korrektur (`fix`) an der Buchung und gelten auch nach dem nächsten Import. IBANs, Kartenzahlungen usw. werden nicht gespeichert.
 
 **Startseite (Übersicht)**: Depotwert mit Veränderung heute und seit Kauf und den größten Bewegungen des Tages, ausgelöste
 Alarme, die nächsten Zahlen- und Dividendentermine (60 Tage) von Watchlist und Depot und die Watchlist mit Kurs,

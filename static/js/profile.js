@@ -2,14 +2,16 @@
 import { api, getWatchlist } from "./api.js";
 import { backToList, browseBar, browseStep, wireBrowseBar } from "./browse.js";
 import { trLine } from "./broker.js";
+import { replay } from "./buchungen.js";
 import * as C from "./charts.js";
 import { derivOverview } from "./derivlist.js";
 import * as F from "./format.js";
 import { term } from "./glossary.js";
 import { setPageKeys } from "./keys.js";
-import { isBasic, isLean } from "./mode.js";
+import { eyeButton, isBasic, isLean } from "./mode.js";
 import { loadOutlook, outlookSection } from "./outlook.js";
 import { remember } from "./recent.js";
+import { amt, changePill } from "./rows.js";
 import { toast } from "./toast.js";
 import { discText, freshness, per100, renderHistory, reportFreshness, reportOld, usualBadge } from "./trusts.js";
 import { flipWatch } from "./watch.js";
@@ -97,13 +99,15 @@ function browseKeys(symbol, extra = {}) {
 }
 
 // Schlanke Handy-Ansicht: Tabs statt einer langen Seite; welcher Abschnitt zu welchem Tab gehört, steht in app.css
-const LEAN_TABS = [["ueberblick", "Überblick"], ["bewertung", "Bewertung"], ["zahlen", "Zahlen"], ["dividende", "Dividende"], ["ausblick", "Ausblick"], ["mehr", "Mehr"]];
+const LEAN_TABS = [["ueberblick", "Überblick"], ["bewertung", "Bewertung"], ["zahlen", "Zahlen"], ["dividende", "Dividende"], ["ausblick", "Ausblick"], ["mehr", "Hebel"]];
+// Fonds und Kryptowerte haben weder Gewinne noch Bewertung: nur, was dort Sinn ergibt
+const leanTabs = (p) => LEAN_TABS.filter(([k]) => p.kind === "stock" || !p.kind || k === "ueberblick" || k === "mehr" || (k === "dividende" && p.dividends.pays));
 let leanTab = { symbol: "", tab: "ueberblick" }; // beim Zurückkehren zur selben Aktie bleibt der Tab
 
 function wireLeanTabs(root, symbol) {
   const box = root.querySelector(".profile");
   const nav = root.querySelector(".lean-tabs");
-  if (leanTab.symbol !== symbol) leanTab = { symbol, tab: "ueberblick" };
+  if (leanTab.symbol !== symbol || !nav.querySelector(`[data-tab="${leanTab.tab}"]`)) leanTab = { symbol, tab: "ueberblick" };
   const show = (tab) => {
     leanTab.tab = tab;
     box.dataset.tab = tab;
@@ -147,14 +151,76 @@ export async function renderProfile(root, symbol, isCurrent, refresh = false) {
   C.disposeAll();
   const build = { outlook: outlookSection, quality, business, signals, price, scorecard, valuation, fairvalue: fairValue, dividend, annual, derivatives, notes };
   // bei Trusts und Holdings zählt der Abschlag zum inneren Wert mehr als KGV & Co.: deshalb vor „Auf einen Blick“
-  const tabs = `<nav class="lean-tabs lean-only" aria-label="Bereiche">${LEAN_TABS.map(([k, l]) => `<button type="button" data-tab="${k}">${l}</button>`).join("")}</nav>`;
-  root.innerHTML = `<div class="profile">${[browseBar(p.symbol) || BACK, head(p), tabs, trustCard(p), glance(p), overview(), subnav(), ...sections().filter(([id]) => !TOP_SECTIONS.has(id)).map(([id]) => build[id](p))].join("")}</div>`;
+  const tabs = `<nav class="lean-tabs lean-only" aria-label="Bereiche">${leanTabs(p).map(([k, l]) => `<button type="button" data-tab="${k}">${l}</button>`).join("")}</nav>`;
+  root.innerHTML = `<div class="profile"${p.kind && p.kind !== "stock" ? ` data-kind="${p.kind}"` : ""}>${[browseBar(p.symbol) || BACK, head(p), tabs, '<section class="card lean-only" id="sec-mine" hidden></section>', fundCard(p), trustCard(p), glance(p), overview(), subnav(), ...sections().filter(([id]) => !TOP_SECTIONS.has(id)).map(([id]) => build[id](p))].join("")}</div>`;
   root.querySelector("[data-back]")?.addEventListener("click", () => { if (history.length > 1) history.back(); else location.hash = "#/"; });
   wireLeanTabs(root, p.symbol);
+  if (isLean()) {
+    paintMine(root.querySelector("#sec-mine"), p, isCurrent);
+    foldTexts(root.querySelector(".profile"));
+  }
   wireBrowseBar(root, p.symbol);
   loadOutlook(root, p, isCurrent);
   startLive(root, p, isCurrent);
   wire(root, p, isCurrent);
+}
+
+// Handy: eigene Position (Käufe, Durchschnittskurs, Gewinn), aus den Daten in diesem Browser
+async function paintMine(box, p, isCurrent) {
+  const [lots, moves] = await Promise.all([api.depot(), api.depotMoves()]).catch(() => [[], []]);
+  if (!isCurrent()) return;
+  const mine = lots.filter((l) => l.symbol === p.symbol);
+  const past = replay(moves.filter((m) => m.symbol === p.symbol));
+  const add = (list, get) => list.reduce((s, x) => s + get(x), 0);
+  const realized = add(past.sales, (s) => s.gain);
+  const received = add(past.dividends, (d) => d.net);
+  if (!mine.length && !past.sales.length && !past.dividends.length) return;
+  const eur = p.currency === "EUR";
+  const price = eur ? p.live?.price ?? p.facts.price : null;
+  const rate = p.eur?.rate ?? null; // Käufe vor der Euro-Anzeige stehen in Kurswährung
+  const costs = mine.map((l) => (l.currency === "EUR" ? l.shares * l.price : rate ? l.shares * l.price * rate : null));
+  const shares = add(mine, (l) => l.shares);
+  const cost = costs.every(F.isNum) ? add(costs, (x) => x) : null;
+  const value = F.isNum(price) ? shares * price : null;
+  const gain = value != null && cost ? value - cost : null;
+  const plus = (x) => amt(`${x >= 0 ? "+" : "−"}${F.money(Math.abs(x), "€")}`);
+  const count = (x) => F.num(x, x % 1 ? 3 : 0);
+  const li = (label, html) => `<div><dt>${label}</dt><dd>${html}</dd></div>`;
+  box.innerHTML = `<div class="chart-title"><h2>Meine Position</h2>${eyeButton()}<a href="#/depot">Depot →</a></div>
+    ${mine.length ? `<p class="mine-value"><b>${amt(F.money(value, "€"))}</b> ${changePill(gain == null ? null : gain / cost)}</p>` : '<p class="muted">Zurzeit nicht im Depot.</p>'}
+    <dl class="dash-list">${mine.length ? li("Gewinn seit Kauf", gain == null ? "–" : plus(gain)) + li("Stück", amt(count(shares))) + li("Ø Kaufkurs", cost ? F.money(cost / shares, "€") : "–") : ""}
+      ${past.sales.length ? li("Gewinn aus Verkäufen", plus(realized)) : ""}${past.dividends.length ? li("Dividenden erhalten", plus(received)) : ""}</dl>
+    ${mine.length ? `<details class="overall"><summary><span>${mine.length === 1 ? "1 Kauf" : `${mine.length} Käufe`}</span></summary><ul class="ring-list">${[...mine].sort((a, b) => (b.date || "").localeCompare(a.date || ""))
+      .map((l) => `<li><span>${F.date(l.date)}<small class="muted"> · ${amt(count(l.shares))} Stück</small></span><b>${F.money(l.price, l.currency === "EUR" ? "€" : "")}</b></li>`).join("")}</ul></details>` : ""}`;
+  box.hidden = false;
+}
+
+// Handy: Fonds und Kryptowerte bekommen statt „Auf einen Blick“ ihre Wertentwicklung
+function fundCard(p) {
+  if (!p.kind || p.kind === "stock") return "";
+  const rows = p.price.returns.filter((r) => F.isNum(r.price));
+  const ath = p.price.ath;
+  return `<section class="card lean-only" id="sec-fund"><h2>${p.kind === "fund" ? "ETF / Fonds" : "Kryptowert"} im Überblick</h2>
+    <ul class="ring-list">${rows.map((r) => `<li><span>${r.label}${F.isNum(r.total_pa) && r.years > 1 ? `<small class="muted"> · ${F.signedPct(r.total_pa, 1)} pro Jahr</small>` : ""}</span>${changePill(r.price)}</li>`).join("")}</ul>
+    ${F.isNum(ath?.distance) ? `<p class="muted dash-note">${F.pct(Math.abs(ath.distance), 1)} unter dem Höchststand</p>` : ""}
+    <p class="muted dash-note">${p.kind === "fund" ? "Fonds" : "Kryptowerte"} haben keine eigenen Gewinne. Fairer Wert, Scores und Checkliste gelten nur für einzelne Aktien.</p></section>`;
+}
+
+// Handy: lange Erklärungen auf drei Zeilen kürzen, der Rest kommt mit „Mehr lesen“ (auch in nachgeladenen Teilen)
+function foldTexts(box) {
+  const fold = () => box.querySelectorAll(":scope > :is(.section, .glance, #sec-news) p:not(.fold)").forEach((el) => {
+    if (el.textContent.trim().length < 190 || el.closest("details") || getComputedStyle(el).display === "none") return;
+    el.classList.add("fold");
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "linklike fold-btn lean-only";
+    b.textContent = "Mehr lesen";
+    b.addEventListener("click", () => { b.textContent = el.classList.toggle("open") ? "Weniger" : "Mehr lesen"; });
+    el.after(b);
+  });
+  fold();
+  let t = null;
+  new MutationObserver(() => { clearTimeout(t); t = setTimeout(fold, 60); }).observe(box, { childList: true, subtree: true });
 }
 
 // ---------------------------------------------------------------- Kopf
@@ -238,7 +304,7 @@ function head(p) {
         <button class="btn lean-extra" id="group-btn" type="button" hidden title="Watchlist-Gruppen dieser Aktie wählen">Gruppe wählen</button>
         <a class="btn" href="#/depot?neu=${encodeURIComponent(p.symbol)}" title="Position im Depot erfassen">＋ Depot</a>
         <a class="btn" href="#/alarme?neu=${encodeURIComponent(p.symbol)}" title="Kurs- oder Bewertungsalarm anlegen">🔔 Alarm</a>
-        ${basic ? "" : `<a class="btn lean-extra" href="#/vergleich?s=${encodeURIComponent(p.symbol)}" title="Mit anderen Aktien vergleichen">⇄ Vergleichen</a>`}
+        ${basic ? `<a class="btn lean-extra lean-only" href="#/vergleich?s=${encodeURIComponent(p.symbol)}">⇄ Vergleichen</a>` : `<a class="btn lean-extra" href="#/vergleich?s=${encodeURIComponent(p.symbol)}" title="Mit anderen Aktien vergleichen">⇄ Vergleichen</a>`}
         <a class="btn lean-extra" href="#/callput?s=${encodeURIComponent(p.symbol)}" title="Optionsschein oder Knock-out auf diese Aktie durchrechnen">Call/Put</a>
         <button class="btn lean-extra" id="refresh-btn" type="button" title="Daten neu von Yahoo laden">↻ Aktualisieren</button>
         <button class="btn lean-only" id="head-more" type="button" aria-expanded="false" aria-label="Weitere Aktionen und Stammdaten${d.warnings.length ? ", mit Hinweis zu den Daten" : ""}">⋯${d.warnings.length ? ' <span class="warn-dot"></span>' : ""}</button>
@@ -311,7 +377,7 @@ function glance(p) {
   <section class="card glance" id="sec-verdict" style="margin-top:12px">
     <div class="chart-title">
       <h2 style="font-size:18px">Auf einen Blick</h2>
-      <a href="#/tutorial?pruefen=${encodeURIComponent(p.symbol)}">Kauf-Checkliste für diese Aktie →</a>
+      <a class="lean-hide" href="#/tutorial?pruefen=${encodeURIComponent(p.symbol)}">Kauf-Checkliste für diese Aktie →</a>
     </div>
     <p class="glance-text lean-hide">${esc(s.text)}</p>
     <div class="grid tiles">${tiles}</div>
@@ -345,7 +411,7 @@ function trustCard(p) {
   <section class="card glance trust-card" id="sec-trust" style="margin-top:12px">
     <div class="chart-title">
       <h2 style="font-size:18px">Innerer Wert (${holding ? "Holding" : "Trust"})</h2>
-      <a href="#/trusts">Alle Trusts & Holdings vergleichen →</a>
+      <a class="lean-hide" href="#/trusts">Alle Trusts & Holdings vergleichen →</a>
     </div>
     <p class="glance-text">${per100(t.disc)}${top} KGV, fairer Wert und Scorecard sagen bei ${holding ? "Holdings" : "Trusts"} wenig aus;
       maßgeblich sind der Abschlag im Vergleich zum üblichen, die Kosten und die Wertentwicklung der Beteiligungen.</p>
@@ -1653,7 +1719,7 @@ function wireDerivatives(root, p, isCurrent) {
 function notes(p) {
   return `
   <section class="section" id="sec-notes">
-    <h2>Meine Notizen zur ${esc(p.name)} Aktie</h2>
+    <h2>Meine Notizen<span class="lean-hide"> zur ${esc(p.name)} Aktie</span></h2>
     <div class="card" style="margin-top:12px">
       <p class="muted" style="font-size:13px;margin:0 0 8px">Ihre Investment-These: Warum kaufen? Was müsste passieren, damit Sie verkaufen?
         Die Notizen bleiben in diesem Browser (sichern unter <a href="#/daten">Meine Daten</a>).</p>

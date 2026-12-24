@@ -1,19 +1,23 @@
 // Depot: Positionen erfassen, Wert und Gewinn in Euro, Dividenden nach Steuern, Aufteilung nach Land/Sektor/Währung
 import { api, loadSummaries } from "./api.js";
 import { trackBrowse } from "./browse.js";
+import { NOTE, replay, totals } from "./buchungen.js";
 import * as C from "./charts.js";
 import { csvNum, downloadCsv, parseCsv, today } from "./csv.js";
 import * as F from "./format.js";
 import { term } from "./glossary.js";
-import { isBasic, isLean } from "./mode.js";
-import { avatar, changePill, stockRow, tableToggle } from "./rows.js";
+import { amountsHidden, eyeButton, isBasic, isLean } from "./mode.js";
+import { amt, avatar, changePill, stockRow, tableToggle } from "./rows.js";
 import { attachSearch } from "./search.js";
 import { toast } from "./toast.js";
-import { ISIN_RE, isTradeRepublic, parseTradeRepublic } from "./traderepublic.js";
+import { ISIN_RE, isTradeRepublic, moveWarnings, parseTradeRepublic } from "./traderepublic.js";
 
 const esc = F.escapeHtml;
 const MONTHS = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
 const RING = [["sym", "Aktien"], ["country", "Land"], ["sector", "Sektor"], ["ccy", "Währung"]];
+const KIND_LABEL = { fund: "ETF (gemischt)", crypto: "Krypto" };
+const SORTS = [["value", "Wert"], ["gain", "Gewinn"], ["day", "Heute"], ["name", "Name"]];
+const SORT_KEY = "handyDepotSortierung";
 const STRATEGIES = [["earnings_growth", "Gewinnwachstum"], ["dividend_growth", "Dividendenwachstum"], ["dividend_income", "Dividendenertrag"]];
 
 export async function renderDepot(root, params, isCurrent) {
@@ -21,9 +25,10 @@ export async function renderDepot(root, params, isCurrent) {
   const preset = params.get("neu") || "";
   root.innerHTML = `
     <div class="page-head"><h1>Depot</h1>
-      <span class="head-actions lean-only"><button type="button" class="btn primary" id="d-add" aria-expanded="${Boolean(preset)}" aria-controls="d-card">＋ Kauf</button>
+      <span class="head-actions lean-only">${eyeButton()}<button type="button" class="btn primary" id="d-add" aria-expanded="${Boolean(preset)}" aria-controls="d-card">＋ Kauf</button>
         <button type="button" class="btn round" id="d-more" aria-haspopup="menu" aria-expanded="false" aria-label="Weitere Funktionen">⋯</button></span>
       <div class="pop-menu lean-only" id="d-menu" role="menu" hidden>
+        <button type="button" role="menuitem" data-view="verkaeufe">Verkaufte Aktien</button>
         <button type="button" role="menuitem" data-view="kaeufe">Käufe bearbeiten</button>
         <button type="button" role="menuitem" data-view="import">Aus CSV übernehmen</button>
         <button type="button" role="menuitem" data-view="info">Woher die Zahlen kommen</button>
@@ -88,6 +93,8 @@ export async function renderDepot(root, params, isCurrent) {
     $("#d-back").hidden = !side;
     $("#d-tabs").querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.view === view)));
     const box = view === "import" ? body.querySelector("#import-box") : view === "kaeufe" ? body.querySelector("#lots-box") : null;
+    if (view === "import") importOpen = true;
+    if (view === "kaeufe") lotsOpen = true;
     if (box) box.open = true;
     showForm(false);
     window.scrollTo(0, 0);
@@ -101,7 +108,11 @@ export async function renderDepot(root, params, isCurrent) {
   };
   document.addEventListener("click", outside);
   let token = 0;
+  let monthChart = null;
+  const onAmounts = () => { if (isCurrent()) monthChart?.update(); else document.removeEventListener("amounts-changed", onAmounts); };
+  document.addEventListener("amounts-changed", onAmounts);
   let lots = [];
+  let moves = []; // Buchungen aus Trade Republic (Käufe, Verkäufe, Dividenden)
   const rows = new Map(); // Kennzahlen je Ticker (bleiben bei Änderungen an den Käufen erhalten)
   const live = new Map(); // aktuelle Kurse je Ticker
   let lotsOpen = false; // „Alle Käufe“ aufgeklappt
@@ -113,7 +124,7 @@ export async function renderDepot(root, params, isCurrent) {
   async function load() {
     const my = ++token;
     const alive = () => my === token && isCurrent();
-    try { lots = await api.depot(); } catch (e) { body.innerHTML = `<div class="error-block">${esc(e.message)}</div>`; return; }
+    try { [lots, moves] = await Promise.all([api.depot(), api.depotMoves()]); } catch (e) { body.innerHTML = `<div class="error-block">${esc(e.message)}</div>`; return; }
     if (!alive()) return;
     const missing = [...new Set(lots.map((l) => l.symbol))].filter((s) => !rows.has(s));
     if (!missing.length) { paint(); return; }
@@ -136,7 +147,7 @@ export async function renderDepot(root, params, isCurrent) {
   function paintBody() {
     if (!lots.length) {
       body.innerHTML = `<div class="card" data-v="wert dividenden"><p class="muted">Noch keine Positionen. Erfassen Sie oben Ihren ersten Kauf<span class="lean-only"> über „＋ Kauf“</span>, öffnen Sie ein Aktienprofil
-        und klicken Sie auf „＋ Depot“ oder übernehmen Sie Ihre Käufe aus einer Tabelle.</p></div>${importBox()}`;
+        und klicken Sie auf „＋ Depot“ oder übernehmen Sie Ihre Käufe aus einer Tabelle.</p></div>${receivedView()}${salesView()}${importBox()}`;
       return;
     }
     const symbols = [...new Set(lots.map((l) => l.symbol))];
@@ -184,11 +195,11 @@ export async function renderDepot(root, params, isCurrent) {
       const rating = p.d?.rating;
       return `<tr>
         <td class="name"><a href="#/aktie/${encodeURIComponent(p.sym)}">${esc(p.d?.name || p.sym)}</a><span class="sym">${esc(p.sym)}</span></td>
-        <td>${F.num(p.shares, p.shares % 1 ? 3 : 0)}</td><td>${F.isNum(p.cost) ? F.money(p.cost / p.shares, "€") : "–"}</td>
+        <td>${amt(F.num(p.shares, p.shares % 1 ? 3 : 0))}</td><td>${F.isNum(p.cost) ? F.money(p.cost / p.shares, "€") : "–"}</td>
         <td>${F.money(p.price, "€")}${p.q ? ` <span class="${p.q.change >= 0 ? "good" : "bad"}" style="font-size:12px">${F.signedPct(p.q.change, 1)}</span>` : ""}</td>
-        <td>${F.big(p.valueEur, "€")}</td><td>${F.pct(share, 1)}</td>
+        <td>${amt(F.big(p.valueEur, "€"))}</td><td>${F.pct(share, 1)}</td>
         <td class="${(plPct ?? 0) >= 0 ? "good" : "bad"}">${F.signedPct(plPct, 1)}</td>
-        <td>${F.big(p.divNetEur, "€")}</td>
+        <td>${amt(F.big(p.divNetEur, "€"))}</td>
         <td>${rating ? `<span class="badge ${rating.status}" title="${esc(rating.label)}">${F.signedPct(p.d.deviation, 0)}</span>` : "–"}</td>
         ${basic ? "" : `<td><span class="chips">${STRATEGIES.map(([k, l]) => { const v = p.d?.scores?.[k]; return `<span class="chip ${v >= 8 ? "hi" : v >= 6 ? "mid" : ""}" title="${l}: ${v ?? "–"}">${v ?? "–"}</span>`; }).join("")}</span></td>`}
       </tr>${p.status === "error" ? `<tr class="failed"><td colspan="${basic ? 9 : 10}" style="text-align:left">${esc(p.sym)}: ${esc(p.error)}</td></tr>` : ""}`;
@@ -197,25 +208,33 @@ export async function renderDepot(root, params, isCurrent) {
     const lotRows = [...lots].sort((a, b) => (b.date || "").localeCompare(a.date || "")).map((l) => (l.id === editing ? editRow(l) : lotRow(l))).join("");
     const day = sum(positions.map((p) => (p.valueEur != null && F.isNum(p.q?.change) ? p.valueEur - p.valueEur / (1 + p.q.change) : null)));
     const signed = (x) => (F.isNum(x) ? `${x >= 0 ? "+" : "−"}${F.big(Math.abs(x), "€")}` : "–");
-    const line = (label, x, base) => `<div><dt>${label}</dt><dd class="${(x ?? 0) >= 0 ? "good" : "bad"}">${signed(x)}${F.isNum(x) && base ? ` (${F.signedPct(x / base, 1)})` : ""}</dd></div>`;
+    const by = SORTS.some(([k]) => k === sortBy) ? sortBy : "value";
+    const gainOf = (p) => (p.valueEur != null && p.cost ? p.valueEur / p.cost - 1 : null);
+    const keyOf = { value: (p) => p.valueEur, gain: gainOf, day: (p) => p.q?.change }[by];
+    const nameOf = (p) => p.d?.name || p.q?.name || p.sym;
+    const listed = [...sorted].sort((a, b) => (by === "name" ? nameOf(a).localeCompare(nameOf(b), "de") : (keyOf(b) ?? -Infinity) - (keyOf(a) ?? -Infinity) || 0));
+    const line = (label, x, base) => `<div><dt>${label}</dt><dd class="${(x ?? 0) >= 0 ? "good" : "bad"}">${amt(signed(x))}${F.isNum(x) && base ? ` (${F.signedPct(x / base, 1)})` : ""}</dd></div>`;
     body.innerHTML = `
       <section class="card lean-only" data-v="wert">
         <div class="ring-box"><div class="ring" id="ch-ring" role="img" aria-label="Verteilung des Depots"></div>
-          <div class="ring-mid"><small>Depotwert</small><b>${F.big(total, "€")}</b>${changePill(cost ? pl / cost : null)}</div></div>
+          <div class="ring-mid"><small>Depotwert</small><b>${amt(F.big(total, "€"))}</b>${changePill(cost ? pl / cost : null)}</div></div>
         <dl class="dash-list">${line("heute", day, total != null && day != null ? total - day : null)}${line("seit Kauf", pl, cost)}</dl>
+        ${overall(pl)}
         <div class="segmented wide" id="ring-seg" role="group" aria-label="Verteilung nach">${RING.map(([k, l]) => `<button type="button" data-ring="${k}" aria-pressed="${k === ringKey}">${l}</button>`).join("")}</div>
         <div id="ring-list"></div>
       </section>
       <section class="card lean-only" data-v="wert">
-        <h2>Positionen</h2>
-        <div class="srows lean-list">${sorted.map((p) => stockRow({ symbol: p.sym, name: p.d?.name || p.q?.name,
+        <div class="chart-title"><h2>Positionen</h2><span class="lean-sort lean-list"><label for="d-sort">Nach</label><select id="d-sort">${SORTS.map(([k, l]) =>
+          `<option value="${k}"${k === by ? " selected" : ""}>${l}</option>`).join("")}</select></span></div>
+        <div class="srows lean-list">${listed.map((p) => stockRow({ symbol: p.sym, name: p.d?.name || p.q?.name,
           color: colorOf(p.sym), share: total && p.valueEur != null ? p.valueEur / total : null,
-          sub: `${shareFmt(p.shares)} Stück${total && p.valueEur != null ? ` · ${F.pct(p.valueEur / total, p.valueEur / total < 0.1 ? 1 : 0)}` : ""}`,
-          value: F.big(p.valueEur, "€"), change: p.valueEur != null && p.cost ? p.valueEur / p.cost - 1 : null })).join("")}</div>
-        <p class="muted dash-note lean-list">Prozent je Aktie: seit Kauf</p>
+          subHtml: `${amt(shareFmt(p.shares))} Stück${total && p.valueEur != null ? ` · ${F.pct(p.valueEur / total, p.valueEur / total < 0.1 ? 1 : 0)}` : ""}`,
+          value: amt(F.big(p.valueEur, "€")), change: by === "day" ? p.q?.change : gainOf(p) })).join("")}</div>
+        <p class="muted dash-note lean-list">Prozent je Aktie: ${by === "day" ? "heute" : "seit Kauf"}</p>
         ${tableToggle()}
       </section>
       ${dividendView(positions, total, cost, divNet)}
+      ${salesView()}
       <div class="grid tiles lean-hide">${tiles}</div>
       <div class="card table-scroll lean-table" data-v="wert" style="margin-top:12px;padding:8px 8px 4px">
         <table class="data screener"><thead><tr><th>Aktie</th><th>Stück</th><th>Ø Kaufkurs</th><th>Kurs</th><th>Wert</th><th>Anteil</th><th>G/V</th>
@@ -243,6 +262,8 @@ export async function renderDepot(root, params, isCurrent) {
 
   // ---- Handy: Ring mit der Verteilung. Bis zu sieben Farben in fester Reihenfolge, der Rest grau als „Weitere“
   let ringKey = "sym";
+  let sortBy = "value";
+  try { sortBy = localStorage.getItem(SORT_KEY) || sortBy; } catch (e) { /* nur Komfort */ }
   const paletteFor = (n) => (n <= 7 ? n : 6);
   const slot = (i, n) => (i < paletteFor(n) ? `var(--series-${i + 1})` : "var(--text-muted)");
   function colorOf(sym) {
@@ -257,7 +278,7 @@ export async function renderDepot(root, params, isCurrent) {
       const m = new Map();
       for (const p of sorted) {
         if (p.valueEur == null) continue;
-        const k = ringKey === "sym" ? p.d?.name || p.q?.name || p.sym : ringKey === "ccy" ? p.ccy || "?" : p.d?.[ringKey] || (p.status ? "unbekannt" : "wird geladen");
+        const k = ringKey === "sym" ? p.d?.name || p.q?.name || p.sym : ringKey === "ccy" ? p.ccy || "?" : p.d?.[ringKey] || KIND_LABEL[p.d?.kind] || (p.status ? "unbekannt" : "wird geladen");
         const id = ringKey === "sym" ? p.sym : k;
         m.set(id, { name: k, value: (m.get(id)?.value || 0) + p.valueEur });
       }
@@ -268,7 +289,7 @@ export async function renderDepot(root, params, isCurrent) {
     };
     const build = (t) => ({
       backgroundColor: "transparent", animation: false,
-      tooltip: { ...C.base(t).tooltip, trigger: "item", formatter: (p) => `${esc(p.name)}<br><b>${F.big(p.value, "€")}</b> · ${F.pct(p.value / total, 1)}` },
+      tooltip: { ...C.base(t).tooltip, trigger: "item", formatter: (p) => `${esc(p.name)}<br>${amountsHidden() ? "" : `<b>${F.big(p.value, "€")}</b> · `}${F.pct(p.value / total, 1)}` },
       series: [{ type: "pie", radius: ["80%", "97%"], label: { show: false }, emphasis: { scale: false },
         itemStyle: { borderColor: t.surface, borderWidth: 2, borderRadius: 4 },
         data: groups().map((g, i) => ({ name: g.name, value: g.value, itemStyle: { color: g.rest ? t.muted : t.series[i] } })) }],
@@ -302,14 +323,65 @@ export async function renderDepot(root, params, isCurrent) {
     const kpi = (label, value) => `<div class="tile"><div class="label">${label}</div><div class="value">${value}</div></div>`;
     const loading = positions.some((p) => !p.status);
     return `<div class="grid tiles lean-only" data-v="dividenden">
-        ${kpi("Netto pro Jahr", F.big(divNet, "€"))}${kpi("Ø pro Monat", F.big(divNet == null ? null : divNet / 12, "€"))}
+        ${kpi("Erwartet pro Jahr", amt(F.big(divNet, "€")))}${kpi("Ø pro Monat", amt(F.big(divNet == null ? null : divNet / 12, "€")))}
         ${kpi("Rendite netto", F.pct(total ? divNet / total : null, 2))}${kpi("Auf Kaufwert", F.pct(cost ? divNet / cost : null, 2))}</div>
+      ${receivedView()}
       <section class="card lean-only" data-v="dividenden"><h2>Nächste Zahlungen</h2>
         ${next.length ? `<div class="srows">${next.map(({ p, day }) => row(p, F.date(day),
-          p.divNetEur > 0 && p.d?.div_payment_months?.length ? `ca. ${F.money(p.divNetEur / p.d.div_payment_months.length, "€")}` : "–", "netto")).join("")}</div>`
+          p.divNetEur > 0 && p.d?.div_payment_months?.length ? `ca. ${amt(F.money(p.divNetEur / p.d.div_payment_months.length, "€"))}` : "–", "netto")).join("")}</div>`
           : `<p class="muted">${loading ? "Lade Dividenden …" : "Zurzeit ist kein Zahltag angekündigt. Wann üblicherweise etwas kommt, zeigt das Diagramm unten."}</p>`}</section>
-      ${payers.length ? `<section class="card lean-only" data-v="dividenden"><h2>Pro Jahr je Aktie</h2><div class="srows">${payers.map((p) => row(p,
-        p.valueEur ? `${F.pct(p.divNetEur / p.valueEur, 2)} netto` : "", F.money(p.divNetEur, "€"), divNet ? `${F.pct(p.divNetEur / divNet, 0)} der Summe` : "")).join("")}</div></section>` : ""}`;
+      ${payers.length ? `<section class="card lean-only" data-v="dividenden"><h2>Erwartet pro Jahr je Aktie</h2><div class="srows">${payers.map((p) => row(p,
+        p.valueEur ? `${F.pct(p.divNetEur / p.valueEur, 2)} netto` : "", amt(F.money(p.divNetEur, "€")), divNet ? `${F.pct(p.divNetEur / divNet, 0)} der Summe` : "")).join("")}</div></section>` : ""}`;
+  }
+
+  // ---- Handy: was die Buchungen aus Trade Republic zusätzlich hergeben (Verkäufe, erhaltene Dividenden, Gesamtgewinn)
+  const plus = (x) => `${x >= 0 ? "+" : "−"}${F.money(Math.abs(x), "€")}`;
+  function overall(pl) {
+    if (!moves.length) {
+      return lots.some((l) => l.note === NOTE) ? `<div class="notice lean-only">Verkäufe und erhaltene Dividenden fehlen noch: Importieren Sie dafür Ihren
+        Trade-Republic-Export einmal neu. <button type="button" class="linklike" data-goto="import">Zum Import</button></div>` : "";
+    }
+    if (pl == null) return "";
+    const t = totals(moves);
+    const li = (label, x) => `<div><dt>${label}</dt><dd class="${x >= 0 ? "good" : "bad"}">${amt(plus(x))}</dd></div>`;
+    const all = pl + t.realized + t.dividends + t.costs;
+    return `<details class="overall"><summary><span>Insgesamt</span><b class="${all >= 0 ? "good" : "bad"}">${amt(plus(all))}</b></summary>
+      <dl class="dash-list">${li("Kursgewinn der Aktien im Depot", pl)}${li("Gewinn aus Verkäufen", t.realized)}${li("Dividenden nach Steuern", t.dividends)}${li("Gebühren und Steuern auf Käufe und Verkäufe", t.costs)}</dl>
+      <p class="muted dash-note">Verkäufe, Dividenden, Gebühren und Steuern laut Ihrem Trade-Republic-Export.</p></details>`;
+  }
+  function receivedView() {
+    const divs = replay(moves).dividends.filter((d) => d.date).sort((a, b) => b.date.localeCompare(a.date));
+    if (!divs.length) return "";
+    const years = new Map();
+    for (const d of divs) years.set(d.date.slice(0, 4), (years.get(d.date.slice(0, 4)) || 0) + d.net);
+    const max = Math.max(...years.values(), 0.01);
+    const item = (d) => `<li><span>${esc(d.name)}<small class="muted"> · ${F.date(d.date)}</small></span><b>${amt(F.money(d.net, "€"))}</b></li>`;
+    return `<section class="card lean-only" data-v="dividenden"><div class="chart-title"><h2>Erhalten</h2><span class="muted">nach Steuern</span></div>
+      <ul class="ring-list">${[...years].map(([y, v]) => `<li><span>${y}</span><b>${amt(F.money(v, "€"))}</b><i class="share-bar" style="--w:${Math.max(0, v / max * 100).toFixed(1)}%;--c:var(--series-1)"></i></li>`).join("")}</ul>
+      <details class="overall"><summary><span>Letzte Zahlungen</span></summary><ul class="ring-list">${divs.slice(0, 30).map(item).join("")}</ul></details></section>`;
+  }
+  function salesView() {
+    const { sales } = replay(moves);
+    if (!sales.length) {
+      return `<section class="card lean-only" data-v="verkaeufe"><h2>Verkaufte Aktien</h2><p class="muted">Noch keine Verkäufe. Sie kommen mit dem Trade-Republic-Export
+        ins Depot (⋯ → „Aus CSV übernehmen“).</p></section>`;
+    }
+    const by = new Map();
+    for (const s of sales) {
+      const g = by.get(s.isin || s.symbol) || { symbol: s.symbol, name: s.name, shares: 0, cost: 0, gain: 0, last: "" };
+      g.shares += s.shares; g.cost += s.cost; g.gain += s.gain;
+      if ((s.date || "") > g.last) g.last = s.date;
+      by.set(s.isin || s.symbol, g);
+    }
+    const all = [...by.values()].sort((a, b) => b.last.localeCompare(a.last));
+    const sum1 = all.reduce((s, g) => s + g.gain, 0);
+    return `<section class="card lean-only" data-v="verkaeufe"><h2>Verkaufte Aktien</h2>
+      <p class="day-line">${changePill(sum1 / all.reduce((s, g) => s + g.cost, 0))} <span>${amt(plus(sum1))} Gewinn vor Gebühren und Steuern</span></p>
+      <div class="srows">${all.map((g) => {
+        const html = `${avatar(g.symbol || g.name, g.name)}<span class="srow-main"><b>${esc(g.name)}</b><small>${amt(shareFmt(g.shares))} Stück · ${F.date(g.last)}</small></span>
+          <span class="srow-val"><b>${amt(plus(g.gain))}</b>${changePill(g.cost ? g.gain / g.cost : null)}</span>`;
+        return g.symbol ? `<a class="srow" href="#/aktie/${encodeURIComponent(g.symbol)}">${html}</a>` : `<div class="srow">${html}</div>`;
+      }).join("")}</div></section>`;
   }
 
   // ---- Käufe: Zeile, Bearbeiten-Zeile, Speichern, Löschen mit „Rückgängig“
@@ -317,7 +389,7 @@ export async function renderDepot(root, params, isCurrent) {
   const plain = (x) => String(x).replace(".", ","); // Zahl zum Bearbeiten, ohne Tausenderpunkte
   function lotRow(l) {
     return `<tr data-lot="${esc(l.id)}"><td>${esc(l.symbol)}</td><td>${F.date(l.date)}</td>
-      <td>${shareFmt(l.shares)}</td><td>${F.money(l.price, l.currency === "EUR" ? "€" : "")}</td><td style="text-align:left">${esc(l.note || "")}</td>
+      <td>${amt(shareFmt(l.shares))}</td><td>${F.money(l.price, l.currency === "EUR" ? "€" : "")}</td><td style="text-align:left">${esc(l.note || "")}</td>
       <td><button class="linklike" data-edit="${esc(l.id)}" type="button">bearbeiten</button> · <button class="linklike" data-del="${esc(l.id)}" type="button">löschen</button></td></tr>`;
   }
   function editRow(l) {
@@ -336,6 +408,7 @@ export async function renderDepot(root, params, isCurrent) {
     if (!(shares > 0) || !(price > 0)) { toast("Stück und Kaufkurs müssen Zahlen größer als 0 sein.", { kind: "bad" }); return; }
     try {
       lots = await api.depotUpdate(id, { shares, price, date: v("date") || null, note: v("note") });
+      moves = await api.depotMoves();
       editing = null;
       paint();
       toast("Kauf geändert.", { kind: "good" });
@@ -344,11 +417,11 @@ export async function renderDepot(root, params, isCurrent) {
   async function removeLot(id) {
     const lot = lots.find((l) => l.id === id);
     if (!lot) return;
-    try { lots = await api.depotRemove(id); } catch (err) { toast(err.message, { kind: "bad" }); return; }
+    try { lots = await api.depotRemove(id); moves = await api.depotMoves(); } catch (err) { toast(err.message, { kind: "bad" }); return; }
     paint();
     toast(`Kauf ${lot.symbol} (${shareFmt(lot.shares)} Stück${lot.date ? ` vom ${F.date(lot.date)}` : ""}) gelöscht.`, {
       action: "Rückgängig",
-      onAction: async () => { lots = await api.depotRestore(lot); if (isCurrent()) paint(); },
+      onAction: async () => { lots = await api.depotRestore(lot); moves = await api.depotMoves(); if (isCurrent()) paint(); },
     });
   }
 
@@ -362,8 +435,8 @@ export async function renderDepot(root, params, isCurrent) {
   }
   function importBox() {
     return `<details class="card import-box" id="import-box" data-v="import${lots.length ? "" : " wert"}" style="margin-top:12px" ${importOpen ? "open" : ""}><summary>Käufe aus Trade Republic oder einer Tabelle übernehmen (CSV)</summary>
-      <p class="secondary" style="font-size:14px;margin:10px 0 0"><b>Trade Republic:</b> den Transaktionsexport unverändert als Datei wählen. Verkäufe werden
-        abgezogen, Kartenzahlungen, Zinsen und Dividenden übersprungen.</p>
+      <p class="secondary" style="font-size:14px;margin:10px 0 0"><b>Trade Republic:</b> den Transaktionsexport unverändert als Datei wählen. Käufe, Verkäufe und
+        Dividenden werden übernommen, Kartenzahlungen und Zinsen übersprungen. Später einfach den neuen Export wählen: Es kommt nur dazu, was noch fehlt.</p>
       <p class="secondary" style="font-size:14px;margin:10px 0 8px"><b>Eigene Tabelle:</b> eine Zeile je Kauf: <b>Ticker oder ISIN; Stück; Kaufkurs in €; Datum; Notiz</b> – Datum und Notiz
         dürfen fehlen. Getrennt durch Semikolon, Komma oder Tab (aus Excel kopiert); eine Kopfzeile wird erkannt. Datum als 15.03.2024 oder 2024-03-15.</p>
       <textarea id="imp-text" spellcheck="false" placeholder="ALV.DE; 10; 245,50; 15.03.2024; Sparplan&#10;SAP.DE; 5; 180; 2023-01-02"></textarea>
@@ -376,8 +449,8 @@ export async function renderDepot(root, params, isCurrent) {
     const table = parseCsv(text);
     if (!table.length) return { items: [], errors: [], warnings: [] };
     if (isTradeRepublic(table[0])) {
-      const { lots: items, ...tr } = parseTradeRepublic(table);
-      return { items, errors: [], warnings: tr.warnings, tr };
+      const tr = parseTradeRepublic(table);
+      return { items: [], errors: [], warnings: tr.warnings, tr };
     }
     let cols = { symbol: 0, shares: 1, price: 2, date: 3, note: 4 };
     const headerRow = F.parseNum(table[0][1]) == null;
@@ -408,40 +481,36 @@ export async function renderDepot(root, params, isCurrent) {
   }
   // ISINs in Ticker übersetzen; was es bei Yahoo nicht gibt, bleibt draußen und wird genannt
   const tickers = new Map(); // ISIN -> Ticker, null: unbekannt
-  async function resolveIsins(p) {
-    const open = [...new Set(p.items.map((it) => it.symbol))].filter((s) => ISIN_RE.test(s) && !tickers.has(s));
+  async function resolveIsins(p, show) {
+    const wanted = [...new Set([...p.items.map((it) => it.symbol), ...(p.tr?.moves || []).filter((m) => !m.symbol).map((m) => m.isin)])].filter((s) => ISIN_RE.test(s));
+    const open = wanted.filter((s) => !tickers.has(s));
     const failed = new Set();
     for (let i = 0; i < open.length; i += 20) {
       const part = open.slice(i, i + 20);
+      if (open.length > 20) show(`<span class="muted">Suche die Ticker zu den ISINs … ${i} von ${open.length}</span>`, false);
       const res = await api.isins(part);
       for (const s of part) {
         if (res.fehler.includes(s)) failed.add(s); else tickers.set(s, res.gefunden[s] || null);
       }
     }
-    if (failed.size) throw new Error(`${failed.size} ${failed.size === 1 ? "ISIN" : "ISINs"} gerade nicht abrufbar, bitte gleich noch einmal versuchen`);
+    // bei ganz verkauften Papieren stört ein fehlender Ticker nicht: sie zählen trotzdem beim Gewinn mit
+    const need = p.tr ? new Set(replay(p.tr.moves).lots.filter((l) => !l.symbol).map((l) => l.isin)) : failed;
+    const blocking = [...failed].filter((s) => need.has(s)).length;
+    if (blocking) throw new Error(`${blocking} ${blocking === 1 ? "ISIN" : "ISINs"} gerade nicht abrufbar, bitte gleich noch einmal versuchen`);
     const unknown = new Map();
+    if (p.tr) {
+      for (const m of p.tr.moves) {
+        m.symbol ??= tickers.get(m.isin) ?? null;
+        if (!m.symbol && need.has(m.isin)) unknown.set(m.isin, m.name);
+      }
+    }
     p.items = p.items.flatMap((it) => {
       if (!ISIN_RE.test(it.symbol)) return [it];
       const symbol = tickers.get(it.symbol);
       if (!symbol) { unknown.set(it.symbol, it.name || it.symbol); return []; }
       return [{ ...it, symbol }];
     });
-    for (const [isin, name] of unknown) p.warnings.push(`${name}${name === isin ? "" : ` (${isin})`}: kein Kurs bei Yahoo gefunden, wird nicht übernommen`);
-  }
-  // schon erfasste Käufe (derselbe Export noch einmal): gleicher Ticker, Tag und Kurs
-  function dropKnown(p) {
-    const same = (a, b) => a.symbol === b.symbol && (a.date || "") === (b.date || "") && Math.abs(a.price - b.price) < 1e-6;
-    const pool = [...lots];
-    let changed = 0;
-    const before = p.items.length;
-    p.items = p.items.filter((it) => {
-      let i = pool.findIndex((l) => same(l, it) && Math.abs(l.shares - it.shares) < 1e-6);
-      if (i < 0) { i = pool.findIndex((l) => same(l, it)); if (i >= 0) changed++; }
-      if (i >= 0) pool.splice(i, 1);
-      return i < 0;
-    });
-    p.known = before - p.items.length;
-    if (changed) p.warnings.push(`${changed} ${changed === 1 ? "Kauf steht" : "Käufe stehen"} mit anderer Stückzahl schon im Depot und ${changed === 1 ? "bleibt" : "bleiben"} unverändert`);
+    for (const [isin, name] of unknown) p.warnings.push(`${name}${name === isin ? "" : ` (${isin})`}: kein Kurs bei Yahoo gefunden, wird nicht ins Depot übernommen`);
   }
   let parsed = { items: [], errors: [], warnings: [] };
   let previewToken = 0;
@@ -457,43 +526,59 @@ export async function renderDepot(root, params, isCurrent) {
       body.querySelector("#imp-go").disabled = !ok;
       body.querySelector("#imp-go").title = p.errors.length ? "Erst die markierten Zeilen korrigieren" : "";
     };
-    if (p.items.some((it) => ISIN_RE.test(it.symbol))) {
+    if (p.tr || p.items.some((it) => ISIN_RE.test(it.symbol))) {
       show('<span class="muted">Suche die Ticker zu den ISINs …</span>', false);
       await new Promise((r) => { setTimeout(r, 300); }); // beim Tippen nicht jede Zwischenstufe abfragen
       if (my !== previewToken) return;
-      try { await resolveIsins(p); } catch (e) {
+      try { await resolveIsins(p, (...a) => { if (my === previewToken) show(...a); }); } catch (e) {
         if (my === previewToken) show(`<span class="bad">${esc(e.message)}</span> <button class="btn small" type="button" id="imp-retry">Noch einmal</button>`, false);
         return;
       }
       if (my !== previewToken) return;
     }
-    if (p.tr) dropKnown(p);
+    if (p.tr) { await previewMoves(p, show); return; }
     parsed = p;
-    const { items, errors, warnings, tr } = p;
+    const { items, errors, warnings } = p;
     const total = items.reduce((s, it) => s + it.shares * it.price, 0);
-    const what = `${F.int(items.length)} ${tr ? (items.length === 1 ? "offener Kauf" : "offene Käufe") : items.length === 1 ? "Kauf" : "Käufe"}`;
-    const info = tr ? [`${F.int(tr.buys)} Käufe und ${F.int(tr.sells)} Verkäufe gelesen`, tr.sells ? "Verkäufe von den ältesten Käufen abgezogen" : "",
-      p.known ? `${F.int(p.known)} schon im Depot` : "", tr.ignored ? `${F.int(tr.ignored)} andere Buchungen übersprungen` : ""].filter(Boolean).join(" · ") : "";
-    show(!items.length && !errors.length && !tr && !warnings.length ? ""
-      : `${items.length ? `<span class="good">${what} erkannt (zusammen ${F.money(total, "€")})</span>` : tr ? "<span>Nichts Neues zu übernehmen.</span>" : ""}
-        ${info ? `<span class="muted">Trade Republic: ${info}</span>` : ""}
+    show(!items.length && !errors.length && !warnings.length ? ""
+      : `${items.length ? `<span class="good">${F.int(items.length)} ${items.length === 1 ? "Kauf" : "Käufe"} erkannt (zusammen ${F.money(total, "€")})</span>` : ""}
         ${errors.length ? `<span class="bad">${errors.length === 1 ? "" : `${errors.length} Fehler: `}${esc(errors.slice(0, 3).join(" · "))}${errors.length > 3 ? " …" : ""}</span>` : ""}
-        ${warnings.length ? `<ul class="import-warn">${warnings.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}`, items.length > 0 && !errors.length);
+        ${warnList(warnings)}`, items.length > 0 && !errors.length);
+  }
+  const warnList = (warnings) => (warnings.length ? `<ul class="import-warn">${warnings.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>` : "");
+  // Trade Republic: erst einarbeiten und zeigen, was sich ändert; gespeichert wird mit „Importieren“
+  async function previewMoves(p, show) {
+    const plan = await api.depotPlan(p.tr.moves);
+    const { buys, sells, dividends, known, corrected, kept } = plan.stats;
+    const n = (x, one, many) => (x ? `${F.int(x)} ${x === 1 ? one : many}` : "");
+    const fresh = [n(buys, "Kauf", "Käufe"), n(sells, "Verkauf", "Verkäufe"), n(dividends, "Dividende", "Dividenden")].filter(Boolean).join(", ");
+    const info = [known ? `${F.int(known)} Buchungen schon bekannt` : "", p.tr.ignored ? `${F.int(p.tr.ignored)} andere übersprungen` : ""].filter(Boolean).join(" · ");
+    if (corrected) p.warnings.push(`${n(corrected, "von Hand geänderter Kauf behält", "von Hand geänderte Käufe behalten")} die geänderten Zahlen, bitte prüfen`);
+    if (kept) p.warnings.push(`${n(kept, "früher importierter Kauf steht", "früher importierte Käufe stehen")} nicht in dieser Datei und ${kept === 1 ? "bleibt" : "bleiben"} unverändert. Am besten den Export über den ganzen Zeitraum wählen`);
+    p.warnings.push(...moveWarnings(p.tr, plan));
+    parsed = { ...p, plan: fresh ? plan : null };
+    const count = new Set(plan.depot.map((l) => l.symbol)).size;
+    show(`${fresh ? `<span class="good">Neu: ${fresh}. Danach ${n(count, "Aktie", "Aktien") || "keine Aktien"} im Depot.</span>` : "<span>Nichts Neues zu übernehmen.</span>"}
+      ${info ? `<span class="muted">${info}</span>` : ""}${warnList(p.warnings)}`, Boolean(fresh));
   }
   async function runImport() {
-    const { items } = parsed;
-    if (!items.length) return;
+    const { items, plan } = parsed;
+    if (!items.length && !plan) return;
     try {
-      const before = new Set(lots.map((l) => l.id));
-      lots = await api.depotImport(items);
+      const known = new Set(lots.map((l) => l.id));
+      const before = plan ? await api.depotApply(plan) : null;
+      if (!plan) lots = await api.depotImport(items);
+      const added = plan ? [] : lots.filter((l) => !known.has(l.id)).map((l) => l.id);
       parsed = { items: [], errors: [], warnings: [] };
       importText = "";
-      const added = lots.filter((l) => !before.has(l.id)).map((l) => l.id);
       importOpen = false;
       showView("wert");
-      toast(`${F.int(added.length)} ${added.length === 1 ? "Kauf" : "Käufe"} übernommen.`, {
+      toast(plan ? "Depot mit Trade Republic abgeglichen." : `${F.int(added.length)} ${added.length === 1 ? "Kauf" : "Käufe"} übernommen.`, {
         kind: "good", action: "Rückgängig",
-        onAction: async () => { for (const id of added) lots = await api.depotRemove(id); if (isCurrent()) paint(); },
+        onAction: async () => {
+          if (plan) await api.depotUndo(before); else for (const id of added) await api.depotRemove(id);
+          if (isCurrent()) load();
+        },
       });
       load();
     } catch (err) { toast(err.message, { kind: "bad", ms: 8000 }); }
@@ -508,6 +593,7 @@ export async function renderDepot(root, params, isCurrent) {
     if (t.closest("[data-del]")) { removeLot(t.closest("[data-del]").dataset.del); return; }
     if (t.closest("#lots-csv")) { exportLots(); return; }
     if (t.closest("#imp-retry")) { previewImport(); return; }
+    if (t.closest("[data-goto]")) { showView(t.closest("[data-goto]").dataset.goto); return; }
     if (t.closest("#imp-go")) runImport();
   });
   body.addEventListener("keydown", (e) => {
@@ -522,9 +608,18 @@ export async function renderDepot(root, params, isCurrent) {
   }, true);
   body.addEventListener("input", (e) => { if (e.target.id === "imp-text") previewImport(); });
   body.addEventListener("change", async (e) => {
+    if (e.target.id === "d-sort") {
+      sortBy = e.target.value;
+      try { localStorage.setItem(SORT_KEY, sortBy); } catch (err) { /* nur Komfort */ }
+      paint();
+      return;
+    }
     if (e.target.id !== "imp-file" || !e.target.files[0]) return;
-    body.querySelector("#imp-text").value = await e.target.files[0].text();
+    // erst lesen, dann das Feld suchen: inzwischen kann sich die Seite neu gezeichnet haben
+    const text = await e.target.files[0].text();
     e.target.value = ""; // dieselbe Datei noch einmal wählen können
+    if (!isCurrent()) return;
+    body.querySelector("#imp-text").value = text;
     previewImport();
   });
   trackBrowse(body, "Depot", () => shown.map((p) => [p.sym, p.d?.name || p.sym]));
@@ -536,10 +631,10 @@ export async function renderDepot(root, params, isCurrent) {
       if (!ms.length || p.divNetEur == null) continue;
       for (const m of ms) months[m - 1] += p.divNetEur / ms.length;
     }
-    C.mount(body.querySelector("#ch-months"), (t) => ({
+    monthChart = C.mount(body.querySelector("#ch-months"), (t) => ({
       ...C.base(t), legend: { show: false }, grid: { ...C.base(t).grid, top: 16 },
-      tooltip: { ...C.base(t).tooltip, axisPointer: { type: "shadow" }, valueFormatter: (v) => F.money(v, "€") },
-      xAxis: C.categoryAxis(t, MONTHS), yAxis: C.valueAxis(t, { scale: false }),
+      tooltip: { ...C.base(t).tooltip, axisPointer: { type: "shadow" }, valueFormatter: (v) => (amountsHidden() ? "••••" : F.money(v, "€")) },
+      xAxis: C.categoryAxis(t, MONTHS), yAxis: C.valueAxis(t, { scale: false, ...(amountsHidden() ? { axisLabel: { show: false } } : {}) }),
       series: [{ name: "Dividenden netto", type: "bar", barMaxWidth: 28, data: months.map((v) => Math.round(v * 100) / 100), itemStyle: { color: t.series[0], borderRadius: [4, 4, 0, 0] } }],
     }));
     let key = "country";

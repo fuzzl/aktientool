@@ -38,6 +38,10 @@ OFFSHORE_ISIN = {"KY", "BM", "VG", "JE", "GG", "IM"}  # Holding-Sitze; das Land 
 MATCH_DAYS = 20  # Toleranz beim Zusammenführen von Geschäftsjahresenden aus mehreren Quellen
 
 
+# Art des Wertpapiers: Fonds und Kryptowerte haben keine Gewinne, also auch keine Bewertung und Scores
+KINDS = {"ETF": "fund", "MUTUALFUND": "fund", "CRYPTOCURRENCY": "crypto"}
+
+
 def _clean(obj):
     """NaN/Inf -> None und numpy-Typen -> Python, damit das Ergebnis sauberes JSON ist."""
     if isinstance(obj, dict):
@@ -308,7 +312,8 @@ def build_profile(symbol: str, refresh: bool = False, light: bool = False, isin:
     })
 
     fund_years = sorted({r["end"].year for r in annual})
-    if len(fund_years) < 6:
+    kind = KINDS.get(info.get("quoteType"), "stock")
+    if len(fund_years) < 6 and kind == "stock":
         warnings.append(f"Nur {len(fund_years)} Jahre Fundamentaldaten verfügbar (kostenlose Quelle). Gewinnstabilität "
                         "und -wachstum zählen in der Scorecard deshalb höchstens neutral, und die Aktie wird nicht als "
                         "über- oder unterbewertet eingeordnet.")
@@ -333,6 +338,7 @@ def build_profile(symbol: str, refresh: bool = False, light: bool = False, isin:
     sources = [name for name, _ in filings] + ["Yahoo"]
     profile = {
         "symbol": symbol,
+        "kind": kind,
         "name": info.get("longName") or info.get("shortName") or symbol,
         "exchange": info.get("fullExchangeName") or info.get("exchange"),
         "currency": quote_ccy,
@@ -414,7 +420,7 @@ def summary_row(symbol: str, refresh: bool = False, light: bool = False, isin: s
     expected = val.get("expected") or {}
     cautious = expected.get("cautious") or {}
     row = {
-        "symbol": p["symbol"], "name": p["name"], "currency": p["currency"],
+        "symbol": p["symbol"], "kind": p["kind"], "name": p["name"], "currency": p["currency"],
         "country": p["facts"]["country"], "country_code": p["facts"]["country_code"], "sector": p["facts"]["sector"],
         "industry": p["facts"]["industry"], "isin": p["facts"]["isin"],
         "market_cap": p["facts"]["market_cap"], "price": p["facts"]["price"],

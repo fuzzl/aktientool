@@ -2,8 +2,9 @@
 // eigene Startseite, Kopfzeile blendet sich beim Runterscrollen aus, Wischen im Aktienprofil blättert in der Liste.
 // Die Wahl liegt wie Darstellung und Ansicht nur in diesem Browser (localStorage).
 import { browseStep } from "./browse.js";
+import { openIntro } from "./intro.js";
 import { install, installOption } from "./pwa.js";
-import { setViewMode, viewMode } from "./mode.js";
+import { isLean, setViewMode, viewMode } from "./mode.js";
 
 const PHONE = window.matchMedia("(max-width: 640px)");
 const TABS_KEY = "handyTabs";
@@ -12,6 +13,8 @@ const MAX_TABS = 4;
 const DEFAULT_TABS = ["start", "welt", "watchlist", "depot"];
 
 const I = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
+// Auf dem Handy nicht angeboten: breite Tabellen und lange Texte, die einen großen Bildschirm brauchen (Links darauf gehen weiter)
+const LAPTOP_ONLY = new Set(["screener", "trusts", "score-check", "tutorial"]);
 // [Schlüssel, Bezeichnung, Ziel, Symbol, nur Profi]
 export const PAGES = [
   ["start", "Start", "#/", I("M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z")],
@@ -19,15 +22,11 @@ export const PAGES = [
   ["watchlist", "Watchlist", "#/watchlist", I("M12 4l2.5 5.2 5.5.8-4 4 1 5.5L12 17l-5 2.5 1-5.5-4-4 5.5-.8z")],
   ["depot", "Depot", "#/depot", I("M4 7h16v12H4zM9 7V5h6v2M4 12h16")],
   ["alarme", "Alarme", "#/alarme", I("M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 20h4")],
-  ["screener", "Screener", "#/screener", I("M4 5h16l-6 7v6l-4 2v-8z"), true],
-  ["trusts", "Trusts", "#/trusts", I("M4 20h16M6 20V10M10 20V10M14 20V10M18 20V10M3 10l9-6 9 6z")],
-  ["termine", "Termine", "#/termine", I("M4 6h16v14H4zM4 10h16M8 3v4M16 3v4"), true],
-  ["vergleich", "Vergleich", "#/vergleich", I("M6 20V10M12 20V4M18 20v-7"), true],
-  ["score-check", "Score-Check", "#/score-check", I("M5 12l4 4 10-10"), true],
+  ["termine", "Termine", "#/termine", I("M4 6h16v14H4zM4 10h16M8 3v4M16 3v4")],
+  ["vergleich", "Vergleich", "#/vergleich", I("M6 20V10M12 20V4M18 20v-7")],
   ["hebel", "Hebel", "#/hebel", I("M4 18l6-6 4 4 6-8M15 8h5v5")],
   ["callput", "Call/Put", "#/callput", I("M5 9h14M5 15h14M8 5l-3 4 3 4M16 11l3 4-3 4")],
   ["lexikon", "Lexikon", "#/lexikon", I("M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11")],
-  ["tutorial", "Tutorial", "#/tutorial", I("M12 3l10 5-10 5L2 8zM6 10v5c3 3 9 3 12 0v-5")],
   ["daten", "Meine Daten", "#/daten", I("M12 3v12M7 10l5 5 5-5M4 19h16")],
 ];
 const byKey = Object.fromEntries(PAGES.map((p) => [p[0], p]));
@@ -130,6 +129,7 @@ function paintSheet() {
       <div class="sheet-row"><span>Darstellung</span><button type="button" class="btn" data-act="theme">${esc(theme)}</button></div>
       <div class="sheet-row"><label for="sheet-start">Beim Öffnen starten mit</label>
         <select id="sheet-start">${PAGES.map((p) => `<option value="${p[0]}"${p[0] === startPage() ? " selected" : ""}>${esc(p[1])}</option>`).join("")}</select></div>
+      <div class="sheet-row"><span>So funktioniert die App</span><button type="button" class="btn" data-act="intro">Einführung</button></div>
       ${tourBtn && !tourBtn.hidden ? `<div class="sheet-row"><span>Diese Seite erklärt</span><button type="button" class="btn" data-act="tour">? Kurz-Tour</button></div>` : ""}
     </div>`}`;
 }
@@ -173,6 +173,7 @@ sheet.addEventListener("click", (e) => {
   if (act === "edit") { editing = !editing; paintSheet(); }
   else if (act === "theme") { document.getElementById("theme-toggle").click(); paintSheet(); }
   else if (act === "install") install();
+  else if (act === "intro") { closeSheet(); openIntro(); }
   else if (act === "tour") { closeSheet(); document.getElementById("tour-btn").click(); }
   else if (mode) { setViewMode(mode); paintSheet(); }
   else if (e.target.closest("a.sheet-item")) closeSheet();
@@ -202,7 +203,7 @@ sheet.addEventListener("touchend", () => {
 
 // ---- Seitenwechsel (aus route in app.js)
 export function mobileRoute(page) {
-  current = byKey[page] ? page : page === "aktie" ? null : "start";
+  current = byKey[page] ? page : page === "aktie" || LAPTOP_ONLY.has(page) ? null : "start";
   closeSheet();
   showTopbar();
   paintBar();
@@ -250,6 +251,40 @@ app.addEventListener("touchend", (e) => {
   const dir = dx < 0 ? "next" : "prev";
   browseStep(sym, dir);
 }, { passive: true });
+
+// ---- Nach unten ziehen lädt die Seite neu (Kurse, Termine); als installierte App gibt es dafür keinen Knopf
+const PULL = 80;
+const spinner = document.createElement("div");
+spinner.className = "pull-spinner";
+spinner.setAttribute("aria-hidden", "true");
+spinner.innerHTML = I("M20 12a8 8 0 1 1-2.6-5.9M20 3v5h-5");
+document.body.append(spinner);
+let pull = null;
+const setPull = (dy) => {
+  spinner.style.transform = dy ? `translate(-50%, ${Math.min(dy, PULL) - 10}px) rotate(${dy * 3}deg)` : "";
+  spinner.style.opacity = String(Math.min(1, dy / PULL));
+};
+app.addEventListener("touchstart", (e) => {
+  pull = null;
+  if (!isLean() || e.touches.length !== 1 || window.scrollY > 0 || e.target.closest("canvas, .chart, input, select, textarea, .table-scroll")) return;
+  pull = { y: e.touches[0].clientY, x: e.touches[0].clientX, dy: 0 };
+}, { passive: true });
+app.addEventListener("touchmove", (e) => {
+  if (!pull) return;
+  const dy = e.touches[0].clientY - pull.y;
+  if (window.scrollY > 0 || Math.abs(e.touches[0].clientX - pull.x) > Math.max(30, dy)) { pull = null; setPull(0); return; }
+  pull.dy = Math.max(0, dy * 0.6);
+  setPull(pull.dy > 10 ? pull.dy : 0);
+}, { passive: true });
+app.addEventListener("touchend", () => {
+  const go = pull && pull.dy >= PULL;
+  pull = null;
+  if (!go) { setPull(0); return; }
+  spinner.classList.add("spin");
+  document.dispatchEvent(new CustomEvent("pull-refresh"));
+  setTimeout(() => { spinner.classList.remove("spin"); setPull(0); }, 700);
+});
+app.addEventListener("touchcancel", () => { pull = null; setPull(0); });
 
 // ---- Erklärtext unter der Überschrift: auf dem Handy erst nach Antippen von „?“ (nicht bei „Meine Daten“: dort steht, dass
 // die Eingaben nur auf diesem Gerät liegen)

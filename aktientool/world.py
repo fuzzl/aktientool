@@ -814,6 +814,8 @@ def trade_republic(symbol: str, isin: str | None, home: str | None = None) -> di
     isins = list(dict.fromkeys(i for i in [isin, row.get("isin") if row else None, *alt] if i))
     listing = lsx.current()
     info = trade_republic_info(symbol, isins, listing, userdata.tradable_overrides())
+    if not isins and not info.get("override"):  # ohne ISIN (ETFs, Kryptowerte) sagt die Handelsliste nichts aus
+        info["tradable"] = None
     info["list_date"] = listing.get("date") if listing else None
     return info
 

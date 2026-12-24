@@ -2,6 +2,7 @@
 import { api } from "./api.js";
 import { escapeHtml as esc } from "./format.js";
 import { GROUPS, TERMS, wikiUrl } from "./glossary.js";
+import { isLean } from "./mode.js";
 
 export function renderLexicon(root, params, isCurrent) {
   document.title = "Lexikon – Aktientool";
@@ -67,8 +68,21 @@ export function renderLexicon(root, params, isCurrent) {
     }
   });
 
+  // Handy: nur die Begriffe, die Erklärung klappt beim Antippen auf (app.css)
+  if (isLean()) {
+    root.querySelectorAll(".lex-entry h3").forEach((h) => {
+      h.innerHTML = `<button type="button" class="lex-head" aria-expanded="false">${h.innerHTML}</button>`;
+    });
+    root.addEventListener("click", (e) => {
+      const b = e.target.closest(".lex-head");
+      if (b) b.setAttribute("aria-expanded", String(b.closest(".lex-entry").classList.toggle("open")));
+    });
+  }
+
   if (focus && TERMS[focus]) {
     const el = root.querySelector(`#begriff-${focus}`);
+    el.classList.add("open");
+    el.querySelector(".lex-head")?.setAttribute("aria-expanded", "true");
     el.classList.add("highlight");
     requestAnimationFrame(() => el.scrollIntoView({ block: "center" }));
   }

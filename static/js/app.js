@@ -70,6 +70,7 @@ async function route() {
 }
 
 window.addEventListener("hashchange", route);
+document.addEventListener("pull-refresh", route); // Handy: nach unten gezogen
 
 // ---- „? Tour“: Kurz-Tour für die aktuelle Seite (pagetours.js); ein Punkt zeigt, dass sie noch nicht gemacht ist
 const tourBtn = document.getElementById("tour-btn");
