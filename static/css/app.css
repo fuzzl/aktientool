@@ -1527,3 +1527,8 @@ html[data-lean] { overscroll-behavior-y: contain; }
 @media (max-width: 640px) { .search-results .star { margin: -12px -6px -12px -4px; min-width: 44px; min-height: 44px; font-size: 22px; } }
 @media (min-width: 641px) { .topbar .search-results { right: auto; width: max(100%, 420px); max-width: calc(100vw - 32px); } }
 @media (max-width: 640px) { .search-results li:has(.star) .sym { min-width: 64px; } }
+/* Kursdiagramm im Aktienprofil: Veränderung im gewählten Zeitraum */
+#price-sum { min-height: 26px; }
+#price-note { font-size: 13px; margin: 6px 0 0; }
+#price-note:empty { display: none; }
+[data-lean] #range-seg { width: 100%; }
